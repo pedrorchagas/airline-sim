@@ -43,15 +43,15 @@ flowchart LR
 | AD08 | Erros no formato RFC 9457 (`application/problem+json`) com código estável e ação de recuperação | Erros padronizados e acionáveis | RNF09, RNF11, RNF12 |
 | AD09 | Valores monetários em inteiros na menor unidade da moeda | Sem erro de arredondamento de ponto flutuante | RN11 |
 | AD10 | Versionamento por caminho (`/v1`) | Mudanças incompatíveis geram nova versão, sem quebrar consumidores | RNF20 |
-| AD11 | Limites regulatórios como constantes do domínio (30min, 1h, 72h, 4h, 24h, 7 dias) | São regras da norma, não do catálogo: o ambiente não pode alterá-los e os testes não dependem de configuração | RN21, RN22, RN33 |
-| AD12 | País como configuração do ambiente, com dados iniciais | Regras de entrada (documento, validade, gênero) variam por país e precisam ser testáveis sem mudar código | RN07, RN08, RN30, RF32 |
+| AD11 | Limites regulatórios como constantes do domínio (30min, 1h, 72h, 4h, 24h, 7 dias) | São regras da norma, não do catálogo: o ambiente não pode alterá-los e os testes não dependem de configuração | RN21, RN22, RN32 |
+| AD12 | País como configuração do ambiente, com dados iniciais | Regras de entrada (documento, validade, gênero) variam por país e precisam ser testáveis sem mudar código | RN07, RN08, RN29, RF32 |
 
 ## Camadas e pacotes
 
 ```
 cmd/airline-sim/          ponto de entrada: configuração, injeção de dependências, servidor
 internal/
-  dominio/                entidades, regras de negócio (RN01-RN35), invariantes e limites regulatórios. Sem E/S
+  dominio/                entidades, regras de negócio (RN01-RN34), invariantes e limites regulatórios. Sem E/S
   aplicacao/              casos de uso (um por RF), transações, idempotência, emissão de eventos
   gerador/                geração determinística de voos, ofertas, mapas de assentos e ocupação
   relogio/                relógio simulado (agora = hora real + deslocamento)
@@ -104,7 +104,7 @@ Em ambos, `vooAnterior` guarda o voo contratado e `avisadoEm` recebe o "agora" d
 
 ### Identificador de voo
 
-`{numero}-{data}`, por exemplo `SM1234-2026-12-20`. O mesmo identificador é usado pelo ambiente para alterar um voo gerado, o que cria um registro de alteração persistido.
+`{numero}-{data}`, por exemplo `XX1234-2026-12-20`. O mesmo identificador é usado pelo ambiente para alterar um voo gerado, o que cria um registro de alteração persistido.
 
 ### Identificador de oferta
 
@@ -122,7 +122,7 @@ Ao tarifar ou reservar, o sistema:
 
 Tarifar (RF03) sempre devolve um novo identificador, com nova validade.
 
-### Moeda (RN35)
+### Moeda (RN34)
 
 A busca usa o `pais` de venda do consumidor da chave. Para `BR`, a moeda é BRL: moeda informada diferente de BRL é recusada com `MOEDA_NAO_PERMITIDA`, antes da geração. Nos demais países, vale a moeda informada (ISO 4217).
 
@@ -156,20 +156,20 @@ As chaves de acesso são guardadas apenas como hash (SHA-256). A chave em texto 
 O catálogo e os países iniciais são embutidos no binário; as tabelas de configuração guardam só o que o ambiente cria, altera ou exclui. Os dados iniciais cumprem as invariantes do catálogo:
 
 - toda família tarifária com bagagem de mão mínima (RN12);
-- em cada cabine, uma família reembolsável com multa fixa zero e percentual retido ≤ 5 (RN34);
-- serviço `ASSISTENCIA_ESPECIAL` com preço zero (RN32);
+- em cada cabine, uma família reembolsável com multa fixa zero e percentual retido ≤ 5 (RN33);
+- serviço `ASSISTENCIA_ESPECIAL` com preço zero (RN31);
 - países: `BR`; Mercosul e associados (`AR`, `UY`, `PY`, `CL`, `BO`, `PE`, `CO`, `EC`, `VE`), aceitando a identidade uns dos outros e de `BR`; `US` com `exigeGenero` e `validadeMinimaMeses` 6; `PT` com `validadeMinimaMeses` 3 (regra Schengen) e sem aceitar identidade de `BR`, usado nas rotas de exemplo GRU-LIS).
 
 ### Validação de configurações
 
-As invariantes do catálogo (RN12, RN32, RN34) são verificadas no domínio. O caso de uso do ambiente monta o catálogo resultante (dados iniciais + alterações + mudança pedida), pede a validação ao domínio e, se violada, recusa a mudança na mesma transação, sem gravar nada. A RN34 é verificada na criação, alteração e exclusão de família tarifária, sobre as famílias da cabine afetada (`CATALOGO_SEM_OPCAO_REEMBOLSAVEL`).
+As invariantes do catálogo (RN12, RN31, RN33) são verificadas no domínio. O caso de uso do ambiente monta o catálogo resultante (dados iniciais + alterações + mudança pedida), pede a validação ao domínio e, se violada, recusa a mudança na mesma transação, sem gravar nada. A RN33 é verificada na criação, alteração e exclusão de família tarifária, sobre as famílias da cabine afetada (`CATALOGO_SEM_OPCAO_REEMBOLSAVEL`).
 
 ### Concorrência e isolamento
 
 - Toda operação de escrita roda em uma transação `BEGIN IMMEDIATE`. O SQLite serializa as escritas, o que é suficiente para o volume esperado.
 - A reserva tem um campo `versao`, verificado na gravação (trava otimista). Duas alterações concorrentes na mesma reserva resultam em `RESERVA_CONFLITO_CONCORRENCIA` para a segunda.
 - Cada operação altera uma única reserva (RNF17). A única informação compartilhada entre reservas é a ocupação de assentos, protegida pelo índice único.
-- O cancelamento de passageiro (RN31) altera só a sua reserva e remove de `assento_ocupado` os assentos do passageiro, liberando-os pelo mesmo índice único.
+- O cancelamento de passageiro (RN30) altera só a sua reserva e remove de `assento_ocupado` os assentos do passageiro, liberando-os pelo mesmo índice único.
 
 ### Migrações
 
@@ -190,7 +190,7 @@ Cada reserva registra na tabela `prazo` os vencimentos que a afetam:
 | `CONFIRMACAO_PAGAMENTO` | 30min após o pagamento (RN16) | Pagamento passa a RECUSADO |
 | `PAGAMENTO` | 30min antes do prazo de emissão (RN14) | Reserva PENDENTE sem pagamento em confirmação é cancelada (RN15) |
 | `EMISSAO` | Prazo da família tarifária, até 2h antes do embarque (RN13) | Reserva PAGA é emitida automaticamente |
-| `REEMBOLSO` | `concluirAte` do reembolso: criação + 7 dias (RN33) | Reembolso PENDENTE é concluído, salvo cenário `REEMBOLSO_RECUSADO`, que o recusa |
+| `REEMBOLSO` | `concluirAte` do reembolso: criação + 7 dias (RN32) | Reembolso PENDENTE é concluído, salvo cenário `REEMBOLSO_RECUSADO`, que o recusa |
 | `EXPURGO` | 30 dias após o último voo (RNF07) | Reserva é apagada, se não houver reembolso PENDENTE ou RECUSADO |
 
 ### Agendador

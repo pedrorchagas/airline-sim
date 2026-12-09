@@ -28,7 +28,7 @@ tests {
     expect(res.getBody().reserva.estado).to.equal("CANCELADA");
   });
 
-  test("reembolso integral pela desistência em 24h (RN22, RN26)", function () {
+  test("reembolso integral pela desistência em 24h (RN22, RN25)", function () {
     const r = res.getBody().reembolso;
     expect(r.motivo).to.equal("CANCELAMENTO");
     expect(r.regra).to.equal("DESISTENCIA_24H");

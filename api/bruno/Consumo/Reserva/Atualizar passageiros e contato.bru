@@ -47,11 +47,11 @@ docs {
   (`genero`), nascimento e correção de nome. Opcionalmente envie `If-Match` com a `versao`
   da reserva para evitar sobrescrever alterações concorrentes.
 
-  - Os dados resultantes são revalidados (RN07, RN08, RN30) e os avisos recalculados (RN29).
-  - Correção de nome (RN27): permitida em qualquer estado, sem custo, se a soma das distâncias de
+  - Os dados resultantes são revalidados (RN07, RN08, RN29) e os avisos recalculados (RN28).
+  - Correção de nome (RN26): permitida em qualquer estado, sem custo, se a soma das distâncias de
     edição de nome e sobrenome for no máximo 3 e o nascimento não mudar no mesmo pedido. Em reserva
     EMITIDA, os bilhetes do passageiro são reemitidos sem custo.
-  - Acima disso é troca de titular (RN28): cancele o passageiro e faça nova reserva.
+  - Acima disso é troca de titular (RN27): cancele o passageiro e faça nova reserva.
   - Não se aplica a passageiros CANCELADOS.
 
   Erros: `TROCA_DE_TITULAR`, `DOCUMENTO_OBRIGATORIO`, `DOCUMENTO_NAO_ACEITO`, `DOCUMENTO_VENCIDO`,

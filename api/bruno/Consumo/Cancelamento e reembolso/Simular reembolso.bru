@@ -23,7 +23,7 @@ tests {
     expect(res.getHeader("x-correlacao-id")).to.be.a("string");
   });
 
-  test("composição do reembolso (RN26)", function () {
+  test("composição do reembolso (RN25)", function () {
     const s = res.getBody();
     expect(s).to.include.all.keys("tarifa", "taxas", "servicos", "multa", "total", "moeda", "regra");
     expect(s.total).to.equal(s.tarifa + s.taxas + s.servicos);
@@ -32,10 +32,10 @@ tests {
 
 docs {
   **RF17** - Valor que seria devolvido se a reserva fosse cancelada agora, com a composição
-  `tarifa`, `taxas`, `servicos`, `multa` e `total` (RN26). A `multa` é informativa e já foi
+  `tarifa`, `taxas`, `servicos`, `multa` e `total` (RN25). A `multa` é informativa e já foi
   descontada de `tarifa`.
 
-  Query opcional `passageiroId`: simula o cancelamento só desse passageiro (RN31). Sem ela, simula
+  Query opcional `passageiroId`: simula o cancelamento só desse passageiro (RN30). Sem ela, simula
   o da reserva inteira. Habilite o parâmetro na aba **Params** para usá-lo.
 
   `regra` aplicada, na primeira que couber:
@@ -47,6 +47,6 @@ docs {
   - `SEM_PAGAMENTO`: não há valor pago (composição zerada).
 
   Quando não permitido, `permitido` é falso e `motivo` traz o código, por exemplo
-  `RESERVA_UTILIZADA` (RN25), `PAGAMENTO_EM_CONFIRMACAO` ou
-  `CANCELAMENTO_DEIXA_MENOR_SEM_RESPONSAVEL` (RN31).
+  `RESERVA_UTILIZADA` (RN25_REMOVIDA), `PAGAMENTO_EM_CONFIRMACAO` ou
+  `CANCELAMENTO_DEIXA_MENOR_SEM_RESPONSAVEL` (RN30).
 }

@@ -19,7 +19,7 @@ tests {
     expect(res.getHeader("x-correlacao-id")).to.be.a("string");
   });
 
-  test("reembolso com prazo de 7 dias (RN33)", function () {
+  test("reembolso com prazo de 7 dias (RN32)", function () {
     const r = res.getBody().reembolsos.find(x => x.id === bru.getVar("reembolsoId"));
     const dias = (new Date(r.concluirAte) - new Date(r.criadoEm)) / (24 * 60 * 60 * 1000);
     expect(dias).to.equal(7);

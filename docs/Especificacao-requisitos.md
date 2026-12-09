@@ -25,7 +25,7 @@
 
 ## Regras de negócios
 
-- **RN01** - Os tipos de passageiro seguem o padrão tarifário IATA: Bebê (0 a 23 meses), Criança (2 a 11 anos) e Adulto (12 anos ou mais). O tipo tarifário não é a idade legal: regras de maioridade (RN04, RN18, RN29) usam a idade real na data do voo.
+- **RN01** - Os tipos de passageiro seguem o padrão tarifário IATA: Bebê (0 a 23 meses), Criança (2 a 11 anos) e Adulto (12 anos ou mais). O tipo tarifário não é a idade legal: regras de maioridade (RN04, RN18, RN28) usam a idade real na data do voo.
 - **RN02** - A idade é calculada na data de cada voo. Se o passageiro mudar de faixa durante a viagem, a reserva considera a nova faixa nos trechos seguintes.
 - **RN03** - Bebês (INF) não possuem assento marcado.
 - **RN04** - Cada bebê deve estar associado a um adulto da reserva com 18 anos ou mais na data do voo, com no máximo um bebê por adulto (ECA, art. 83).
@@ -49,17 +49,17 @@
 - **RN22** - O cancelamento pedido em até 24h após a confirmação do primeiro pagamento, em reserva criada com 7 dias ou mais de antecedência do primeiro voo, tem reembolso integral (tarifa, taxas e serviços) sem multa, prevalecendo sobre a família tarifária e a RN20 (Res. ANAC 400, art. 11).
 - **RN23** - Em alteração ou reembolso voluntário, a soma da multa fixa e do percentual retido nunca ultrapassa o valor da tarifa (Res. ANAC 400, art. 9).
 - **RN24** - Taxas dos trechos não utilizados são sempre reembolsadas integralmente, mesmo em família não reembolsável, fora do prazo da família ou após o limite de 2h. A família tarifária só governa o reembolso da tarifa e dos serviços.
-- **RN25** - Simplificação do simulador: não há controle de embarque, e trechos cujo voo já partiu são considerados utilizados. O cancelamento é permitido enquanto houver trecho não partido; com todos os trechos partidos, a reserva não pode ser cancelada nem reembolsada.
-- **RN26** - O reembolso e sua simulação apresentam a composição: tarifa, taxas, serviços, multa e total.
-- **RN27** - Erros de grafia no nome ou sobrenome são corrigidos sem custo, inclusive em reserva emitida, com reemissão sem custo dos bilhetes do passageiro. É correção quando a soma das distâncias de edição de nome e sobrenome (sem diferenciar maiúsculas e acentos) é no máximo 3 e a data de nascimento não muda (Res. ANAC 400, art. 8).
-- **RN28** - O bilhete é pessoal e intransferível: alteração de nome acima do limite da RN27 é troca de titular e é proibida. O passageiro deve ser cancelado e uma nova reserva feita.
-- **RN29** - Menor de 16 anos em voo doméstico, ou de 18 anos em voo internacional, sem passageiro com 18 anos ou mais na reserva, recebe o aviso de autorização de viagem necessária. A reserva é aceita: o simulador não verifica parentesco nem documentos, e a autorização é verificada no embarque (ECA, arts. 83 e 84; Res. CNJ 131/2011 e 295/2019).
-- **RN30** - O gênero do passageiro (M, F ou X) é obrigatório quando algum país da viagem o exige, como os EUA (TSA Secure Flight).
-- **RN31** - Passageiros podem ser cancelados individualmente, liberando seus assentos, serviços e bilhetes, com as mesmas regras de reembolso aplicadas à parte do passageiro. É recusado o cancelamento que deixe bebê sem adulto de 18 anos ou mais, ou criança sem adulto e sem Passageiro Desacompanhado. Cancelar todos os passageiros cancela a reserva.
-- **RN32** - O serviço auxiliar de assistência especial tem sempre preço zero (Res. ANAC 280/2013).
-- **RN33** - Todo reembolso deve ser concluído em até 7 dias após sua solicitação. No vencimento, reembolso pendente é concluído automaticamente, salvo quando um cenário simulado o recusar (Res. ANAC 400, art. 29).
-- **RN34** - Em cada cabine deve existir ao menos uma família tarifária com reembolso permitido, multa fixa zero e percentual retido de no máximo 5% (Res. ANAC 400).
-- **RN35** - Cada consumidor tem um país de venda (padrão Brasil). Para consumidores do Brasil, os preços são sempre em reais (BRL); nos demais países a moeda é livre (CDC, art. 31; Decreto 5.903/2006).
+- **RN25_REMOVIDA** - Simplificação do simulador: não há controle de embarque, e trechos cujo voo já partiu são considerados utilizados. O cancelamento é permitido enquanto houver trecho não partido; com todos os trechos partidos, a reserva não pode ser cancelada nem reembolsada.
+- **RN25** - O reembolso e sua simulação apresentam a composição: tarifa, taxas, serviços, multa e total.
+- **RN26** - Erros de grafia no nome ou sobrenome são corrigidos sem custo, inclusive em reserva emitida, com reemissão sem custo dos bilhetes do passageiro. É correção quando a soma das distâncias de edição de nome e sobrenome (sem diferenciar maiúsculas e acentos) é no máximo 3 e a data de nascimento não muda (Res. ANAC 400, art. 8).
+- **RN27** - O bilhete é pessoal e intransferível: alteração de nome acima do limite da RN26 é troca de titular e é proibida. O passageiro deve ser cancelado e uma nova reserva feita.
+- **RN28** - Menor de 16 anos em voo doméstico, ou de 18 anos em voo internacional, sem passageiro com 18 anos ou mais na reserva, recebe o aviso de autorização de viagem necessária. A reserva é aceita: o simulador não verifica parentesco nem documentos, e a autorização é verificada no embarque (ECA, arts. 83 e 84; Res. CNJ 131/2011 e 295/2019).
+- **RN29** - O gênero do passageiro (M, F ou X) é obrigatório quando algum país da viagem o exige, como os EUA (TSA Secure Flight).
+- **RN30** - Passageiros podem ser cancelados individualmente, liberando seus assentos, serviços e bilhetes, com as mesmas regras de reembolso aplicadas à parte do passageiro. É recusado o cancelamento que deixe bebê sem adulto de 18 anos ou mais, ou criança sem adulto e sem Passageiro Desacompanhado. Cancelar todos os passageiros cancela a reserva.
+- **RN31** - O serviço auxiliar de assistência especial tem sempre preço zero (Res. ANAC 280/2013).
+- **RN32** - Todo reembolso deve ser concluído em até 7 dias após sua solicitação. No vencimento, reembolso pendente é concluído automaticamente, salvo quando um cenário simulado o recusar (Res. ANAC 400, art. 29).
+- **RN33** - Em cada cabine deve existir ao menos uma família tarifária com reembolso permitido, multa fixa zero e percentual retido de no máximo 5% (Res. ANAC 400).
+- **RN34** - Cada consumidor tem um país de venda (padrão Brasil). Para consumidores do Brasil, os preços são sempre em reais (BRL); nos demais países a moeda é livre (CDC, art. 31; Decreto 5.903/2006).
 
 ## Requisitos funcionais
 
@@ -74,13 +74,13 @@
 - **RF08** - Reservar oferta
 - **RF09** - Reservar assento
 - **RF10** - Consultar reserva, com seus avisos
-- **RF11** - Atualizar dados de passageiros e contato da reserva, incluindo documento de viagem, gênero e correção de nome (RN27)
+- **RF11** - Atualizar dados de passageiros e contato da reserva, incluindo documento de viagem, gênero e correção de nome (RN26)
 - **RF12** - Alterar voo ou data da reserva, calculando a diferença de valores
 - **RF13** - Realizar pagamento
 - **RF14** - Emitir reserva
 - **RF15** - Cancelar reserva ou passageiros
 - **RF16** - Reembolso
-- **RF17** - Simular o valor do reembolso antes de confirmá-lo, com sua composição (RN26)
+- **RF17** - Simular o valor do reembolso antes de confirmá-lo, com sua composição (RN25)
 - **RF18** - Notificar o consumidor sobre mudanças na reserva ou no voo
 
 ### Ambiente
@@ -125,9 +125,9 @@
 ## Fora do escopo
 
 - Cabotagem: o simulador tem uma só companhia.
-- Controle de embarque: trechos com voo já partido são considerados utilizados (RN25).
+- Controle de embarque: trechos com voo já partido são considerados utilizados (RN25_REMOVIDA).
 - Cancelamento ou reembolso por trecho.
-- Verificação de parentesco e de documentos de autorização de viagem de menores (RN29).
+- Verificação de parentesco e de documentos de autorização de viagem de menores (RN28).
 - Desconto de acompanhante de passageiro com necessidade de assistência especial (Res. ANAC 280/2013).
 - Assistência material em atrasos e cancelamentos (comunicação, alimentação e hospedagem).
 - Preterição de embarque (overbooking): o simulador não vende acima da capacidade.

@@ -28,7 +28,7 @@ tests {
     expect(res.getBody().reserva.estado).to.equal("CANCELADA");
   });
 
-  test("reembolso só das taxas (RN24, RN26)", function () {
+  test("reembolso só das taxas (RN24, RN25)", function () {
     const r = res.getBody().reembolso;
     expect(r.regra).to.equal("FAMILIA_TARIFARIA");
     expect(r.tarifa).to.equal(0);

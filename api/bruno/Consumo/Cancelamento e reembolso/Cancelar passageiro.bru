@@ -32,18 +32,18 @@ tests {
 }
 
 docs {
-  **RF15** - Cancela um passageiro (RN31), liberando seus assentos e serviços e cancelando seus
+  **RF15** - Cancela um passageiro (RN30), liberando seus assentos e serviços e cancelando seus
   bilhetes. O passageiro fica `CANCELADO` e permanece na reserva, que mantém o estado. Permitido
   em reserva PENDENTE, PAGA ou EMITIDA. O exemplo cancela `P2` (adulto sem bebê associado).
 
   - Com valor pago, gera reembolso da parte do passageiro (motivo `CANCELAMENTO_PASSAGEIRO`,
     guardado em `reembolsoId`), com as mesmas regras do cancelamento da reserva (RN20 a RN24) e
-    a composição `tarifa`, `taxas`, `servicos`, `multa` e `total` (RN26).
+    a composição `tarifa`, `taxas`, `servicos`, `multa` e `total` (RN25).
   - Cancelar o último passageiro ativo cancela a reserva (estado CANCELADA, motivo `CANCELAMENTO`).
   - Gera o evento `PASSAGEIRO_CANCELADO` (ou `RESERVA_CANCELADA`, se for o último).
   - Use **Simular reembolso** com `passageiroId` para ver o valor antes.
 
   Erros: `CANCELAMENTO_DEIXA_MENOR_SEM_RESPONSAVEL` (cancele antes o menor ou a reserva inteira),
-  `PAGAMENTO_EM_CONFIRMACAO`, `RESERVA_UTILIZADA` (RN25), `RESERVA_ESTADO_INVALIDO` (passageiro já
+  `PAGAMENTO_EM_CONFIRMACAO`, `RESERVA_UTILIZADA` (RN25_REMOVIDA), `RESERVA_ESTADO_INVALIDO` (passageiro já
   cancelado).
 }

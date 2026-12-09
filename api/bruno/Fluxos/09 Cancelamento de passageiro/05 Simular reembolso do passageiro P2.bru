@@ -23,7 +23,7 @@ tests {
     expect(res.getHeader("x-correlacao-id")).to.be.a("string");
   });
 
-  test("simulação só do passageiro (RN31)", function () {
+  test("simulação só do passageiro (RN30)", function () {
     const s = res.getBody();
     expect(s.permitido).to.equal(true);
     expect(s.passageiroId).to.equal("P2");

@@ -22,7 +22,7 @@ info:
 
     ## Avisos
     Avisos são alertas não bloqueantes registrados no passageiro (`avisos`), recalculados a cada
-    alteração da reserva, como `AUTORIZACAO_MENOR_NECESSARIA` (RN29). Não impedem a operação.
+    alteração da reserva, como `AUTORIZACAO_MENOR_NECESSARIA` (RN28). Não impedem a operação.
 
     ## Nomenclatura
     - **Jornada**: deslocamento entre uma origem e um destino pedidos na busca (ida, volta ou um dos múltiplos trechos). Pode ter conexões.
@@ -105,7 +105,7 @@ paths:
         devolve as mesmas ofertas, para a mesma configuração do ambiente (RNF06).
         Voos com partida em menos de 3h não são ofertados (RN09).
 
-        A moeda segue o país de venda do consumidor da chave (RN35): para consumidores do
+        A moeda segue o país de venda do consumidor da chave (RN34): para consumidores do
         Brasil (`BR`), os preços são sempre em BRL, e `moeda` diferente de BRL é recusada com
         `MOEDA_NAO_PERMITIDA`. Nos demais países, vale a moeda informada (ISO 4217).
       requestBody:
@@ -214,16 +214,16 @@ paths:
       operationId: reservarOferta
       summary: Reservar oferta (RF08)
       description: |
-        Cria a reserva no estado PENDENTE. Valida RN01 a RN09, RN30 e a validade da oferta (RN10).
+        Cria a reserva no estado PENDENTE. Valida RN01 a RN09, RN29 e a validade da oferta (RN10).
         - Em voo internacional, todo passageiro precisa de documento de viagem
           (`DOCUMENTO_OBRIGATORIO`); IDENTIDADE só é aceita se todos os países da viagem, fora o
           emissor, aceitam a identidade desse país, senão é exigido PASSAPORTE
           (`DOCUMENTO_NAO_ACEITO`, RN07).
         - O documento deve valer até o último voo somado à validade mínima do país de destino
           mais exigente (`DOCUMENTO_VENCIDO`, RN08).
-        - O gênero é obrigatório quando algum país da viagem o exige (`GENERO_OBRIGATORIO`, RN30).
+        - O gênero é obrigatório quando algum país da viagem o exige (`GENERO_OBRIGATORIO`, RN29).
         - Menor sem passageiro de 18 anos ou mais na reserva não impede a reserva: o passageiro
-          recebe o aviso `AUTORIZACAO_MENOR_NECESSARIA` (RN29).
+          recebe o aviso `AUTORIZACAO_MENOR_NECESSARIA` (RN28).
 
         Se o preço recalculado for diferente do preço da oferta, recusa com
         `OFERTA_PRECO_ALTERADO`.
@@ -250,7 +250,7 @@ paths:
       tags: [Consumo]
       operationId: consultarReserva
       summary: Consultar reserva (RF10)
-      description: Inclui os avisos de cada passageiro (`passageiros[].avisos`, RN29).
+      description: Inclui os avisos de cada passageiro (`passageiros[].avisos`, RN28).
       responses:
         '200':
           description: Reserva
@@ -266,14 +266,14 @@ paths:
       description: |
         Atualiza contato e dados de passageiros: documento de viagem, gênero, nascimento e
         correção de nome. Não altera a quantidade nem o tipo de passageiros, e não se aplica a
-        passageiros CANCELADOS. Os dados resultantes são revalidados (RN07, RN08, RN30) e os
-        avisos recalculados (RN29).
-        - Correção de nome (RN27): permitida em qualquer estado, sem custo, quando a soma das
+        passageiros CANCELADOS. Os dados resultantes são revalidados (RN07, RN08, RN29) e os
+        avisos recalculados (RN28).
+        - Correção de nome (RN26): permitida em qualquer estado, sem custo, quando a soma das
           distâncias de edição de nome e sobrenome (sem diferenciar maiúsculas e acentos) é no
           máximo 3 e a data de nascimento não muda no mesmo pedido. Em reserva EMITIDA, os
           bilhetes do passageiro são cancelados e reemitidos sem custo.
         - Acima desse limite, ou com mudança de nascimento junto com o nome, é troca de titular,
-          recusada com `TROCA_DE_TITULAR` (RN28): cancele o passageiro e faça nova reserva.
+          recusada com `TROCA_DE_TITULAR` (RN27): cancele o passageiro e faça nova reserva.
       parameters:
         - $ref: '#/components/parameters/IdempotencyKey'
         - $ref: '#/components/parameters/IfMatch'
@@ -563,19 +563,19 @@ paths:
       summary: Simular reembolso do cancelamento (RF17)
       description: |
         Calcula o valor que seria reembolsado se a reserva, ou só o passageiro informado em
-        `passageiroId`, fosse cancelado agora, com a composição do valor (RN26). Aplica a
+        `passageiroId`, fosse cancelado agora, com a composição do valor (RN25). Aplica a
         primeira regra que couber: `INTEGRAL_COMPANHIA` (RN21), `DESISTENCIA_24H` (RN22) ou
         `FAMILIA_TARIFARIA` (RN20, RN23, RN24). Fora do prazo da família ou em família não
         reembolsável, a simulação continua permitida e devolve só as taxas dos trechos não
-        partidos (RN24, RN25). Não permitida quando todos os trechos já partiram
+        partidos (RN24, RN25_REMOVIDA). Não permitida quando todos os trechos já partiram
         (`RESERVA_UTILIZADA`) ou, por passageiro, quando o cancelamento deixaria menor sem
-        responsável (RN31).
+        responsável (RN30).
       parameters:
         - $ref: '#/components/parameters/Localizador'
         - name: passageiroId
           in: query
           required: false
-          description: Simula o cancelamento só deste passageiro (RN31). Sem ele, simula o da reserva inteira.
+          description: Simula o cancelamento só deste passageiro (RN30). Sem ele, simula o da reserva inteira.
           schema: { $ref: '#/components/schemas/PassageiroId' }
       responses:
         '200':
@@ -593,14 +593,14 @@ paths:
       summary: Cancelar reserva (RF15)
       description: |
         Cancela a reserva inteira, liberando assentos e serviços e cancelando os bilhetes.
-        Em reserva PAGA ou EMITIDA, gera reembolso com a composição do valor (RN26), pela
+        Em reserva PAGA ou EMITIDA, gera reembolso com a composição do valor (RN25), pela
         primeira regra que couber: `INTEGRAL_COMPANHIA` (RN21), `DESISTENCIA_24H` (RN22) ou
         `FAMILIA_TARIFARIA` (RN20, RN23). As taxas dos trechos não partidos são sempre
         reembolsadas (RN24): fora do prazo da família ou em família não reembolsável, o
         cancelamento é permitido e reembolsa só as taxas.
         - Recusado enquanto houver pagamento em confirmação (`PAGAMENTO_EM_CONFIRMACAO`).
-        - Recusado quando todos os trechos já partiram (`RESERVA_UTILIZADA`, RN25).
-        - Para cancelar só alguns passageiros, use `cancelarPassageiro` (RN31).
+        - Recusado quando todos os trechos já partiram (`RESERVA_UTILIZADA`, RN25_REMOVIDA).
+        - Para cancelar só alguns passageiros, use `cancelarPassageiro` (RN30).
       parameters:
         - $ref: '#/components/parameters/Localizador'
         - $ref: '#/components/parameters/IdempotencyKey'
@@ -624,19 +624,19 @@ paths:
       operationId: cancelarPassageiro
       summary: Cancelar passageiro da reserva (RF15)
       description: |
-        Cancela um passageiro, liberando seus assentos e serviços e cancelando seus bilhetes (RN31).
+        Cancela um passageiro, liberando seus assentos e serviços e cancelando seus bilhetes (RN30).
         O passageiro vai para a situação CANCELADO e permanece no registro da reserva; a reserva
         mantém o estado. Permitido em reserva PENDENTE, PAGA ou EMITIDA.
         - Se houver valor pago, gera reembolso da parte do passageiro (motivo
           `CANCELAMENTO_PASSAGEIRO`), com as mesmas regras do cancelamento da reserva
-          (RN20 a RN24, RN26).
+          (RN20 a RN24, RN25).
         - Recusado se deixar bebê sem adulto de 18 anos ou mais, ou criança sem adulto e sem
           Passageiro Desacompanhado (`CANCELAMENTO_DEIXA_MENOR_SEM_RESPONSAVEL`): cancele
           antes o menor, ou cancele a reserva inteira.
         - Cancelar o último passageiro ativo cancela a reserva (estado CANCELADA, motivo de
           reembolso `CANCELAMENTO`).
         - Recusado enquanto houver pagamento em confirmação (`PAGAMENTO_EM_CONFIRMACAO`) e quando
-          todos os trechos já partiram (`RESERVA_UTILIZADA`, RN25).
+          todos os trechos já partiram (`RESERVA_UTILIZADA`, RN25_REMOVIDA).
         - Passageiro já CANCELADO: `RESERVA_ESTADO_INVALIDO`.
 
         Gera o evento `PASSAGEIRO_CANCELADO` (ou `RESERVA_CANCELADA`, se for o último).
@@ -684,7 +684,7 @@ paths:
       summary: Tentar novamente um reembolso recusado (RF16)
       description: |
         Leva o reembolso de RECUSADO para PENDENTE. O prazo `concluirAte` não reinicia: se já
-        passou, o reembolso é concluído na próxima execução do agendador (RN33).
+        passou, o reembolso é concluído na próxima execução do agendador (RN32).
       parameters:
         - $ref: '#/components/parameters/Localizador'
         - { name: reembolsoId, in: path, required: true, schema: { type: string } }
@@ -893,7 +893,7 @@ paths:
       description: |
         Conclui o reembolso antes do vencimento de `concluirAte`. Sem ação do ambiente, o
         reembolso PENDENTE é concluído automaticamente no vencimento, salvo cenário
-        `REEMBOLSO_RECUSADO` (RN33).
+        `REEMBOLSO_RECUSADO` (RN32).
       parameters: [{ name: reembolsoId, in: path, required: true, schema: { type: string } }]
       responses:
         '200':
@@ -1154,7 +1154,7 @@ paths:
       operationId: atualizarPais
       summary: Atualizar regras de entrada do país (RF32)
       description: |
-        Vale para as próximas validações de documento e gênero (RN07, RN08, RN30).
+        Vale para as próximas validações de documento e gênero (RN07, RN08, RN29).
       requestBody:
         required: true
         content:
@@ -1263,7 +1263,7 @@ paths:
       description: |
         Recusada com `FAMILIA_TARIFARIA_INVALIDA` se a bagagem de mão for menor que 1 volume
         de 10 kg (RN12), e com `CATALOGO_SEM_OPCAO_REEMBOLSAVEL` se a cabine ficar sem família
-        reembolsável com multa fixa zero e percentual retido de no máximo 5% (RN34).
+        reembolsável com multa fixa zero e percentual retido de no máximo 5% (RN33).
       requestBody:
         required: true
         content:
@@ -1286,7 +1286,7 @@ paths:
       summary: Atualizar família tarifária (RF27)
       description: |
         Não afeta reservas existentes, que guardam cópia da família. Mesmas validações da
-        criação (RN12, RN34), sobre as cabines afetadas.
+        criação (RN12, RN33), sobre as cabines afetadas.
       requestBody:
         required: true
         content:
@@ -1306,7 +1306,7 @@ paths:
       summary: Excluir família tarifária (RF27)
       description: |
         Recusada com `CATALOGO_SEM_OPCAO_REEMBOLSAVEL` se a cabine ficar sem família
-        reembolsável com multa fixa zero e percentual retido de no máximo 5% (RN34).
+        reembolsável com multa fixa zero e percentual retido de no máximo 5% (RN33).
       responses:
         '204': { description: Família excluída }
         default: { $ref: '#/components/responses/Erro' }
@@ -1458,7 +1458,7 @@ paths:
       tags: [Ambiente]
       operationId: criarServicoAuxiliar
       summary: Criar serviço auxiliar (RF28)
-      description: Serviço `ASSISTENCIA_ESPECIAL` com preço diferente de zero é recusado com `SERVICO_AUXILIAR_INVALIDO` (RN32).
+      description: Serviço `ASSISTENCIA_ESPECIAL` com preço diferente de zero é recusado com `SERVICO_AUXILIAR_INVALIDO` (RN31).
       requestBody:
         required: true
         content:
@@ -1479,7 +1479,7 @@ paths:
       tags: [Ambiente]
       operationId: atualizarServicoAuxiliar
       summary: Atualizar serviço auxiliar (RF28)
-      description: Serviço `ASSISTENCIA_ESPECIAL` com preço diferente de zero é recusado com `SERVICO_AUXILIAR_INVALIDO` (RN32).
+      description: Serviço `ASSISTENCIA_ESPECIAL` com preço diferente de zero é recusado com `SERVICO_AUXILIAR_INVALIDO` (RN31).
       requestBody:
         required: true
         content:
@@ -1524,7 +1524,7 @@ paths:
       summary: Criar consumidor e sua chave (RF26)
       description: |
         A chave e o segredo do webhook só são exibidos nesta resposta. Sem `pais`, o
-        país de venda é `BR` (RN35).
+        país de venda é `BR` (RN34).
       requestBody:
         required: true
         content:
@@ -1546,7 +1546,7 @@ paths:
       operationId: atualizarConsumidor
       summary: Atualizar nome, país de venda e webhook do consumidor (RF26)
       description: |
-        A mudança de `pais` vale para as próximas buscas (RN35). Ofertas e reservas já
+        A mudança de `pais` vale para as próximas buscas (RN34). Ofertas e reservas já
         existentes mantêm sua moeda.
       requestBody:
         required: true
@@ -1610,7 +1610,7 @@ paths:
       description: |
         Cenários de voo (`VOO_ATRASADO`, `VOO_CANCELADO`) são aplicados como alteração de voo
         do ambiente e seguem a RN21. `REEMBOLSO_RECUSADO` recusa a conclusão automática de
-        reembolsos no vencimento de `concluirAte` (RN33).
+        reembolsos no vencimento de `concluirAte` (RN32).
       requestBody:
         required: true
         content:
@@ -1806,7 +1806,7 @@ components:
       type: string
       description: '`{numero}-{data}`'
       pattern: '^[A-Z0-9]{2}[0-9]{1,4}-[0-9]{4}-[0-9]{2}-[0-9]{2}$'
-      examples: [SM1234-2026-12-20]
+      examples: [XX1234-2026-12-20]
     RotaId:
       type: string
       pattern: '^[A-Z]{3}-[A-Z]{3}$'
@@ -1822,7 +1822,7 @@ components:
     Genero:
       type: string
       enum: [M, F, X]
-      description: Obrigatório quando algum país da viagem o exige (RN30)
+      description: Obrigatório quando algum país da viagem o exige (RN29)
     Cabine:
       type: string
       enum: [ECONOMICA, PREMIUM, EXECUTIVA, PRIMEIRA]
@@ -1897,8 +1897,8 @@ components:
         | DOCUMENTO_OBRIGATORIO | 422 | RN07 | Informar o documento de viagem de todos os passageiros |
         | DOCUMENTO_NAO_ACEITO | 422 | RN07 | Informar passaporte: algum país da viagem não aceita a identidade do país emissor |
         | DOCUMENTO_VENCIDO | 422 | RN08 | Informar documento válido até o último voo somado à validade mínima do país de destino |
-        | GENERO_OBRIGATORIO | 422 | RN30 | Informar o gênero de todos os passageiros |
-        | MOEDA_NAO_PERMITIDA | 422 | RN35 | Omitir a moeda ou usar BRL, a moeda do país de venda |
+        | GENERO_OBRIGATORIO | 422 | RN29 | Informar o gênero de todos os passageiros |
+        | MOEDA_NAO_PERMITIDA | 422 | RN34 | Omitir a moeda ou usar BRL, a moeda do país de venda |
         | ASSENTO_INDISPONIVEL | 409 | RN19 | Escolher outro assento no mapa |
         | ASSENTO_NAO_PERMITIDO_BEBE | 422 | RN03 | Não marcar assento para bebê |
         | ASSENTO_SAIDA_EMERGENCIA_RESTRITO | 422 | RN18 | Escolher assento fora da saída de emergência |
@@ -1907,9 +1907,9 @@ components:
         | RESERVA_NAO_ENCONTRADA | 404 | RNF02 | Verificar o localizador e a chave usada |
         | RESERVA_ESTADO_INVALIDO | 409 | - | Consultar a reserva e verificar o estado |
         | RESERVA_CONFLITO_CONCORRENCIA | 409 | RNF17 | Consultar a reserva e repetir a operação |
-        | TROCA_DE_TITULAR | 422 | RN28 | Cancelar o passageiro e fazer nova reserva |
-        | RESERVA_UTILIZADA | 409 | RN25 | Nenhuma: todos os trechos já partiram |
-        | CANCELAMENTO_DEIXA_MENOR_SEM_RESPONSAVEL | 422 | RN31 | Cancelar antes o menor ou cancelar a reserva inteira |
+        | TROCA_DE_TITULAR | 422 | RN27 | Cancelar o passageiro e fazer nova reserva |
+        | RESERVA_UTILIZADA | 409 | RN25_REMOVIDA | Nenhuma: todos os trechos já partiram |
+        | CANCELAMENTO_DEIXA_MENOR_SEM_RESPONSAVEL | 422 | RN30 | Cancelar antes o menor ou cancelar a reserva inteira |
         | PAGAMENTO_EM_CONFIRMACAO | 409 | RN15 | Aguardar a confirmação ou recusa do pagamento |
         | PAGAMENTO_FORA_DO_PRAZO | 409 | RN14 | Fazer nova reserva |
         | PAGAMENTO_VALOR_INCORRETO | 422 | - | Pagar exatamente o saldo devido |
@@ -1918,13 +1918,13 @@ components:
         | EMISSAO_FORA_DO_PRAZO | 409 | RN13 | Fazer nova reserva |
         | ALTERACAO_NAO_PERMITIDA | 422 | RN12 | Consultar as regras da família tarifária |
         | ALTERACAO_PENDENTE_EXISTENTE | 409 | - | Pagar ou aguardar a alteração pendente |
-        | REEMBOLSO_NAO_PERMITIDO | 422 | RN20 | Consultar as regras da família tarifária |
+        | REEMBOLSO_INTEGRAL_NAO_PERMITIDO | 422 | RN20 | Consultar as regras da família tarifária |
         | REEMBOLSO_ESTADO_INVALIDO | 409 | - | Tentar novamente apenas reembolsos recusados |
         | RELOGIO_RETROCESSO | 422 | RF30 | Usar a restauração para voltar o relógio |
         | RECURSO_EM_USO | 409 | - | Remover as dependências antes de excluir |
         | FAMILIA_TARIFARIA_INVALIDA | 422 | RN12 | Garantir bagagem de mão de ao menos 1 volume de 10 kg (ver `campos`) |
-        | CATALOGO_SEM_OPCAO_REEMBOLSAVEL | 422 | RN34 | Manter na cabine uma família reembolsável com multa fixa zero e percentual retido de até 5% |
-        | SERVICO_AUXILIAR_INVALIDO | 422 | RN32 | Informar preço zero para o serviço de assistência especial |
+        | CATALOGO_SEM_OPCAO_REEMBOLSAVEL | 422 | RN33 | Manter na cabine uma família reembolsável com multa fixa zero e percentual retido de até 5% |
+        | SERVICO_AUXILIAR_INVALIDO | 422 | RN31 | Informar preço zero para o serviço de assistência especial |
         | ERRO_INTERNO | 500 | RNF09 | Repetir a operação com a mesma Idempotency-Key e informar o correlacaoId se persistir |
       enum:
         - AUTENTICACAO_AUSENTE
@@ -1967,7 +1967,7 @@ components:
         - EMISSAO_FORA_DO_PRAZO
         - ALTERACAO_NAO_PERMITIDA
         - ALTERACAO_PENDENTE_EXISTENTE
-        - REEMBOLSO_NAO_PERMITIDO
+        - REEMBOLSO_INTEGRAL_NAO_PERMITIDO
         - REEMBOLSO_ESTADO_INVALIDO
         - RELOGIO_RETROCESSO
         - RECURSO_EM_USO
@@ -1990,7 +1990,7 @@ components:
         paisDestino:
           $ref: '#/components/schemas/CodigoPais'
           description: País do aeroporto de destino, cadastrado em países (RF32)
-        companhia: { type: string, pattern: '^[A-Z0-9]{2}$', examples: [SM] }
+        companhia: { type: string, pattern: '^[A-Z0-9]{2}$', examples: [XX] }
         internacional:
           type: boolean
           readOnly: true
@@ -2027,7 +2027,7 @@ components:
       required: [id, numero, companhia, origem, destino, partida, chegada, equipamento, situacao]
       properties:
         id: { $ref: '#/components/schemas/VooId' }
-        numero: { type: string, examples: [SM1234] }
+        numero: { type: string, examples: [XX1234] }
         companhia: { type: string }
         origem: { $ref: '#/components/schemas/Aeroporto' }
         destino: { $ref: '#/components/schemas/Aeroporto' }
@@ -2050,7 +2050,7 @@ components:
         equipamento: { type: string }
     Pais:
       type: object
-      description: Regras de entrada de um país (RN07, RN08, RN30, RF32)
+      description: Regras de entrada de um país (RN07, RN08, RN29, RF32)
       required: [codigo]
       properties:
         codigo: { $ref: '#/components/schemas/CodigoPais' }
@@ -2071,7 +2071,7 @@ components:
         exigeGenero:
           type: boolean
           default: false
-          description: Gênero do passageiro obrigatório quando o país está na viagem, como nos EUA (RN30)
+          description: Gênero do passageiro obrigatório quando o país está na viagem, como nos EUA (RN29)
     FamiliaTarifaria:
       type: object
       description: |
@@ -2081,7 +2081,7 @@ components:
         - Na alteração e no reembolso voluntários, a soma da multa e do percentual retido é
           limitada ao valor da tarifa (RN23).
         - Cada cabine deve manter ao menos uma família com reembolso permitido, multa fixa zero e
-          percentual retido de no máximo 5% (`CATALOGO_SEM_OPCAO_REEMBOLSAVEL`, RN34).
+          percentual retido de no máximo 5% (`CATALOGO_SEM_OPCAO_REEMBOLSAVEL`, RN33).
         - O reembolso governa só a tarifa e os serviços: as taxas dos trechos não partidos são
           sempre reembolsadas (RN24).
       required: [codigo, nome, cabine, bagagem, assentoIncluso, emissao, alteracao, reembolso]
@@ -2163,7 +2163,7 @@ components:
         tipo:
           type: string
           enum: [BAGAGEM, ASSENTO, PASSAGEIRO_DESACOMPANHADO, REFEICAO, ASSISTENCIA_ESPECIAL, OUTRO]
-          description: '`ASSISTENCIA_ESPECIAL` (ex.: cadeira de rodas) tem sempre preço zero (RN32)'
+          description: '`ASSISTENCIA_ESPECIAL` (ex.: cadeira de rodas) tem sempre preço zero (RN31)'
         nome: { type: string, examples: [Bagagem despachada 23kg] }
         preco: { $ref: '#/components/schemas/Valor' }
         moeda: { $ref: '#/components/schemas/Moeda' }
@@ -2201,7 +2201,7 @@ components:
           $ref: '#/components/schemas/Moeda'
           description: |
             Opcional. Para consumidores do Brasil, só BRL (padrão); outra moeda é recusada com
-            `MOEDA_NAO_PERMITIDA` (RN35). Nos demais países, moeda livre (ISO 4217).
+            `MOEDA_NAO_PERMITIDA` (RN34). Nos demais países, moeda livre (ISO 4217).
     Oferta:
       type: object
       required: [id, validaAte, jornadas, familiaTarifaria, cabine, preco]
@@ -2392,11 +2392,11 @@ components:
           type: string
           enum: [ATIVO, CANCELADO]
           description: |
-            CANCELADO após o cancelamento do passageiro ou da reserva (RN31). Passageiro
+            CANCELADO após o cancelamento do passageiro ou da reserva (RN30). Passageiro
             cancelado permanece na reserva, sem assentos, serviços nem bilhetes válidos.
         avisos:
           type: array
-          description: Alertas não bloqueantes, recalculados a cada alteração da reserva (RN29)
+          description: Alertas não bloqueantes, recalculados a cada alteração da reserva (RN28)
           items:
             type: string
             enum: [AUTORIZACAO_MENOR_NECESSARIA]
@@ -2552,7 +2552,7 @@ components:
     ComposicaoReembolso:
       type: object
       description: |
-        Composição do valor reembolsado (RN26). `total` = `tarifa` + `taxas` + `servicos`;
+        Composição do valor reembolsado (RN25). `total` = `tarifa` + `taxas` + `servicos`;
         `multa` é informativa e já foi descontada de `tarifa`.
       required: [moeda, tarifa, taxas, servicos, multa, total]
       properties:
@@ -2589,7 +2589,7 @@ components:
                 `PAGAMENTO_EM_CONFIRMACAO` ou `CANCELAMENTO_DEIXA_MENOR_SEM_RESPONSAVEL`
             passageiroId:
               $ref: '#/components/schemas/PassageiroId'
-              description: Presente quando a simulação é do cancelamento de um passageiro (RN31)
+              description: Presente quando a simulação é do cancelamento de um passageiro (RN30)
             valorPago:
               $ref: '#/components/schemas/Valor'
               description: Valor pago da reserva, ou a parte do passageiro
@@ -2606,7 +2606,7 @@ components:
               type: string
               enum: [CANCELAMENTO, CANCELAMENTO_PASSAGEIRO, CANCELAMENTO_COMPANHIA, REDUCAO_VALOR]
               description: |
-                `CANCELAMENTO` da reserva, `CANCELAMENTO_PASSAGEIRO` (RN31),
+                `CANCELAMENTO` da reserva, `CANCELAMENTO_PASSAGEIRO` (RN30),
                 `CANCELAMENTO_COMPANHIA` (RN21) ou `REDUCAO_VALOR` (diferença devolvida sem cancelar)
             regra:
               type: string
@@ -2621,7 +2621,7 @@ components:
               type: string
               format: date-time
               description: |
-                Criação + 7 dias (RN33). No vencimento, o reembolso PENDENTE é concluído
+                Criação + 7 dias (RN32). No vencimento, o reembolso PENDENTE é concluído
                 automaticamente, salvo cenário `REEMBOLSO_RECUSADO`. Não reinicia em nova tentativa.
             resolvidoEm: { type: string, format: date-time }
 
@@ -2634,8 +2634,8 @@ components:
         tipo:
           type: string
           description: |
-            `RESERVA_ATUALIZADA` também cobre a correção de nome, com reemissão de bilhetes (RN27).
-            `PASSAGEIRO_CANCELADO` traz o passageiro em `dados` (RN31). `TRECHO_ALTERADO` é enviado
+            `RESERVA_ATUALIZADA` também cobre a correção de nome, com reemissão de bilhetes (RN26).
+            `PASSAGEIRO_CANCELADO` traz o passageiro em `dados` (RN30). `TRECHO_ALTERADO` é enviado
             em toda alteração da companhia, com ou sem direito a reacomodação (RN21).
           enum:
             - RESERVA_CRIADA
@@ -2671,7 +2671,7 @@ components:
         pais:
           $ref: '#/components/schemas/CodigoPais'
           default: BR
-          description: País de venda. Para `BR`, os preços são sempre em BRL (RN35)
+          description: País de venda. Para `BR`, os preços são sempre em BRL (RN34)
         webhookUrl: { type: string, format: uri }
         criadoEm: { type: string, format: date-time, readOnly: true }
     ConsumidorComChave:
@@ -2692,7 +2692,7 @@ components:
           enum: [PAGAMENTO_RECUSADO, REEMBOLSO_RECUSADO, VOO_ATRASADO, VOO_CANCELADO, ASSENTO_ESGOTADO, PRECO_ALTERADO, LATENCIA]
           description: |
             - `PAGAMENTO_RECUSADO`: recusa a confirmação de pagamentos.
-            - `REEMBOLSO_RECUSADO`: recusa a conclusão automática de reembolsos no vencimento de `concluirAte` (RN33).
+            - `REEMBOLSO_RECUSADO`: recusa a conclusão automática de reembolsos no vencimento de `concluirAte` (RN32).
             - `VOO_ATRASADO`, `VOO_CANCELADO`: aplicados como alteração de voo do ambiente, com a avaliação da RN21 (atraso só dá direito acima de 4h).
             - `ASSENTO_ESGOTADO`, `PRECO_ALTERADO`, `LATENCIA`: na reserva de assento, na tarifação e no tempo de resposta.
         escopo:
