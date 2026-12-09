@@ -25,5 +25,6 @@ docs {
 
   Cada reembolso traz a composição `tarifa`, `taxas`, `servicos`, `multa` e `total` (RN25), o
   `motivo` (`CANCELAMENTO`, `CANCELAMENTO_PASSAGEIRO`, `CANCELAMENTO_COMPANHIA`, `REDUCAO_VALOR`),
-  a `regra` de cálculo e o prazo `concluirAte` (criação + 7 dias, RN32).
+  a `regra` de cálculo e o prazo `concluirAte` (criação + 7 dias, RN32). Quando só as taxas
+  foram reembolsadas, traz `aviso` `REEMBOLSO_INTEGRAL_NAO_PERMITIDO` (informativo, RN20, RN24).
 }

@@ -32,7 +32,9 @@ tests {
 }
 
 docs {
-  **RF10** - Reserva completa. Só o consumidor que a criou consegue consultá-la (RNF02).
+  **RF10** - Reserva completa, buscada pelo localizador dentro do inventário da credencial da chave
+  (RN36, RN41). Reserva criada por outra credencial responde `RESERVA_NAO_ENCONTRADA` (RNF02).
+  Alterações nos voos da reserva não mudam o localizador nem o inventário.
 
   Inclui os avisos de cada passageiro (`passageiros[].avisos`, como `AUTORIZACAO_MENOR_NECESSARIA`,
   RN28) e a situação de cada passageiro (`ATIVO` ou `CANCELADO`, RN30).

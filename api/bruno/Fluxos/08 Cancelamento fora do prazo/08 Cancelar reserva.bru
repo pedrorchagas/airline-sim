@@ -31,7 +31,9 @@ tests {
   test("reembolso só das taxas (RN24, RN25)", function () {
     const r = res.getBody().reembolso;
     expect(r.regra).to.equal("FAMILIA_TARIFARIA");
+    expect(r.aviso).to.equal("REEMBOLSO_INTEGRAL_NAO_PERMITIDO");
     expect(r.tarifa).to.equal(0);
+    expect(r.servicos).to.equal(0);
     expect(r.taxas).to.be.greaterThan(0);
     expect(r.total).to.equal(r.tarifa + r.taxas + r.servicos);
   });

@@ -1,0 +1,32 @@
+meta {
+  name: Listar companhias
+  type: http
+  seq: 1
+}
+
+get {
+  url: {{baseUrl}}/ambiente/companhias
+  body: none
+  auth: inherit
+}
+
+tests {
+  test("status 200", function () {
+    expect(res.getStatus()).to.equal(200);
+  });
+
+  test("tem identificador de correlação (RNF16)", function () {
+    expect(res.getHeader("x-correlacao-id")).to.be.a("string");
+  });
+
+  test("XX é a única principal (RN37)", function () {
+    const principais = res.getBody().companhias.filter(c => c.principal);
+    expect(principais).to.have.length(1);
+    expect(principais[0].codigo).to.equal("XX");
+  });
+}
+
+docs {
+  **RF33** - A principal `XX`, as parceiras dos dados iniciais (`LU`, `KK`, `YY`) e as criadas ou
+  alteradas pelo ambiente.
+}

@@ -15,12 +15,16 @@ body:json {
     "jornadas": [
       {
         "origem": "{{origem}}",
+        "paisOrigem": "{{paisOrigem}}",
         "destino": "{{destino}}",
+        "paisDestino": "{{paisDestino}}",
         "data": "{{dataIda}}"
       },
       {
         "origem": "{{destino}}",
+        "paisOrigem": "{{paisDestino}}",
         "destino": "{{origem}}",
+        "paisDestino": "{{paisOrigem}}",
         "data": "{{dataVolta}}"
       }
     ],
@@ -57,12 +61,30 @@ tests {
     expect(o.id).to.be.a("string");
     expect(o.preco.porTipo.map(p => p.tipo)).to.include.members(["ADT", "CHD", "INF"]);
   });
+
+  test("voos vendidos pela XX, com operadora e países informados (RN35, RN37, RN38)", function () {
+    res.getBody().ofertas.forEach(o => o.jornadas.forEach(j => j.voos.forEach(v => {
+      expect(v.companhiaMarketing).to.equal("XX");
+      expect(v.companhiaOperadora).to.be.a("string");
+      expect(v.numeroOperador).to.be.a("string");
+    })));
+    const v = res.getBody().ofertas[0].jornadas[0].voos[0];
+    expect(v.paisOrigem).to.equal(bru.getEnvVar("paisOrigem"));
+  });
 }
 
 docs {
   **RF02** - Busca de ida, ida e volta (duas jornadas) ou múltiplos trechos (até 6 jornadas).
 
+  - Cada jornada informa `paisOrigem` e `paisDestino` (ISO 3166-1 alfa-2), obrigatórios (RN35).
+    Vêm das variáveis de ambiente `paisOrigem`/`paisDestino` (padrão `BR`/`PT` para GRU-LIS); na
+    volta, invertidos. Definem se o voo é doméstico ou internacional e entram na geração
+    determinística. País fora do cadastro: `REQUISICAO_INVALIDA`; países que não conferem com a
+    rota configurada: `ROTA_NAO_ENCONTRADA`.
   - Mesma busca, mesmo resultado (RNF06).
+  - Todo voo é vendido pela XX (`companhiaMarketing`, `numero`) e pode ser operado por parceira,
+    informada em `companhiaOperadora` e `numeroOperador` (codeshare, RN37, RN38). Nos voos
+    gerados, a operadora é escolhida pela semente entre a XX e as parceiras cadastradas.
   - Voos com partida em menos de 3h não aparecem (RN09).
   - Guarda a primeira oferta em `ofertaId`.
   - A moeda segue o país de venda do consumidor (RN34): para consumidores do Brasil (`BR`), os

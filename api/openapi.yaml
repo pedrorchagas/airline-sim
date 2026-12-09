@@ -11,6 +11,10 @@ info:
 
     Regras de negócio (RN), requisitos (RF/RNF) e estados estão em `docs/`.
 
+    A companhia principal do simulador é a `XX`, que vende todas as ofertas e reservas
+    e emite todos os bilhetes; os voos podem ser operados por companhias parceiras (codeshare),
+    sempre informadas como `companhiaOperadora` (RN37, RN38).
+
     ## Convenções
     - Datas e horas em ISO 8601 com fuso horário (RNF04). Datas sem hora no formato `AAAA-MM-DD`.
     - Aeroportos e companhias em códigos IATA, moedas em ISO 4217 e países em ISO 3166-1 alfa-2 (RNF04).
@@ -33,9 +37,9 @@ security:
   - chave: []
 tags:
   - name: Consumo
-    description: Aquisição de passagens (RF01 a RF18)
+    description: Aquisição de passagens (RF01 a RF18 e RF34)
   - name: Ambiente
-    description: Configuração e manipulação do simulador (RF19 a RF32)
+    description: Configuração e manipulação do simulador (RF19 a RF33)
   - name: Sistema
     description: Saúde e especificação
 
@@ -76,9 +80,15 @@ paths:
       tags: [Consumo]
       operationId: consultarRotas
       summary: Consultar rotas (RF01)
+      description: |
+        Lista as rotas configuradas, com o país de cada aeroporto. Todos os filtros são opcionais:
+        a consulta não gera voos. Use os países da rota em `paisOrigem` e `paisDestino` da busca
+        de ofertas (RN35).
       parameters:
         - { name: origem, in: query, schema: { $ref: '#/components/schemas/Aeroporto' } }
         - { name: destino, in: query, schema: { $ref: '#/components/schemas/Aeroporto' } }
+        - { name: paisOrigem, in: query, schema: { $ref: '#/components/schemas/CodigoPais' } }
+        - { name: paisDestino, in: query, schema: { $ref: '#/components/schemas/CodigoPais' } }
         - $ref: '#/components/parameters/Limite'
         - $ref: '#/components/parameters/Cursor'
       responses:
@@ -104,6 +114,19 @@ paths:
         Busca ofertas de ida, ida e volta ou múltiplos trechos. A mesma busca sempre
         devolve as mesmas ofertas, para a mesma configuração do ambiente (RNF06).
         Voos com partida em menos de 3h não são ofertados (RN09).
+
+        Cada jornada informa `paisOrigem` e `paisDestino` (ISO 3166-1 alfa-2), obrigatórios,
+        além dos aeroportos e da data (RN35). Eles entram na geração determinística (semente
+        `hash(semente, paisOrigem, origem, paisDestino, destino, data)`), definem se o voo é
+        doméstico ou internacional e valem para as regras que dependem de país (RN07, RN08, RN21,
+        RN28, RN29).
+        - País fora do cadastro de países: `REQUISICAO_INVALIDA`, com o campo em `campos`.
+        - Rota configurada para o par de aeroportos com países diferentes dos informados:
+          `ROTA_NAO_ENCONTRADA`.
+
+        Todo voo é vendido pela XX (`companhiaMarketing`, número XX) e pode ser operado por uma
+        parceira, informada em `companhiaOperadora` e `numeroOperador` (RN37, RN38). Nos voos
+        gerados, a operadora é escolhida pela semente entre a XX e as parceiras cadastradas (RF33).
 
         A moeda segue o país de venda do consumidor da chave (RN34): para consumidores do
         Brasil (`BR`), os preços são sempre em BRL, e `moeda` diferente de BRL é recusada com
@@ -209,6 +232,41 @@ paths:
         default: { $ref: '#/components/responses/Erro' }
 
   /reservas:
+    get:
+      tags: [Consumo]
+      operationId: listarReservasInventario
+      summary: Listar reservas do inventário (RF34)
+      description: |
+        Lista só as reservas do inventário da credencial da chave, isto é, as criadas por ela
+        (RN41, RNF02). Reservas de outros consumidores nunca aparecem. Ordenadas da mais recente
+        para a mais antiga (data de criação).
+
+        Filtros opcionais:
+        - `estado`: estado da reserva.
+        - `criadaDe` / `criadaAte`: data de criação da reserva (inclusive).
+        - `vooDe` / `vooAte`: datas dos voos da reserva; `vooDe` é comparado com a data do
+          primeiro voo e `vooAte` com a data do último voo (inclusive).
+      parameters:
+        - $ref: '#/components/parameters/Limite'
+        - $ref: '#/components/parameters/Cursor'
+        - { name: estado, in: query, schema: { $ref: '#/components/schemas/EstadoReserva' } }
+        - { name: criadaDe, in: query, description: Data de criação inicial (inclusive), schema: { type: string, format: date } }
+        - { name: criadaAte, in: query, description: Data de criação final (inclusive), schema: { type: string, format: date } }
+        - { name: vooDe, in: query, description: Data mínima do primeiro voo da reserva (inclusive), schema: { type: string, format: date } }
+        - { name: vooAte, in: query, description: Data máxima do último voo da reserva (inclusive), schema: { type: string, format: date } }
+      responses:
+        '200':
+          description: Reservas do inventário da credencial, da mais recente para a mais antiga
+          headers: { X-Correlacao-Id: { $ref: '#/components/headers/CorrelacaoId' } }
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/Pagina'
+                  - type: object
+                    properties:
+                      itens: { type: array, items: { $ref: '#/components/schemas/Reserva' } }
+        default: { $ref: '#/components/responses/Erro' }
     post:
       tags: [Consumo]
       operationId: reservarOferta
@@ -250,7 +308,12 @@ paths:
       tags: [Consumo]
       operationId: consultarReserva
       summary: Consultar reserva (RF10)
-      description: Inclui os avisos de cada passageiro (`passageiros[].avisos`, RN28).
+      description: |
+        Busca a reserva pelo localizador dentro do inventário da credencial da chave (RN36, RN41).
+        Reserva criada por outra credencial responde `RESERVA_NAO_ENCONTRADA` (RNF02).
+        Alterações nos voos da reserva não mudam o localizador nem o inventário.
+
+        Inclui os avisos de cada passageiro (`passageiros[].avisos`, RN28).
       responses:
         '200':
           description: Reserva
@@ -271,7 +334,7 @@ paths:
         - Correção de nome (RN26): permitida em qualquer estado, sem custo, quando a soma das
           distâncias de edição de nome e sobrenome (sem diferenciar maiúsculas e acentos) é no
           máximo 3 e a data de nascimento não muda no mesmo pedido. Em reserva EMITIDA, os
-          bilhetes do passageiro são cancelados e reemitidos sem custo.
+          bilhetes do passageiro são cancelados e reemitidos sem custo. O localizador não muda (RN36).
         - Acima desse limite, ou com mudança de nascimento junto com o nome, é troca de titular,
           recusada com `TROCA_DE_TITULAR` (RN27): cancele o passageiro e faça nova reserva.
       parameters:
@@ -450,6 +513,7 @@ paths:
           sem custo (RN21).
         - Troca voluntária: a multa (fixa + percentual retido) nunca ultrapassa a tarifa (RN23).
         Na efetivação em reserva EMITIDA, os bilhetes antigos são cancelados e novos são emitidos.
+        O localizador não muda (RN36).
       parameters:
         - $ref: '#/components/parameters/Localizador'
         - $ref: '#/components/parameters/IdempotencyKey'
@@ -565,11 +629,13 @@ paths:
         Calcula o valor que seria reembolsado se a reserva, ou só o passageiro informado em
         `passageiroId`, fosse cancelado agora, com a composição do valor (RN25). Aplica a
         primeira regra que couber: `INTEGRAL_COMPANHIA` (RN21), `DESISTENCIA_24H` (RN22) ou
-        `FAMILIA_TARIFARIA` (RN20, RN23, RN24). Fora do prazo da família ou em família não
-        reembolsável, a simulação continua permitida e devolve só as taxas dos trechos não
-        partidos (RN24, RN25_REMOVIDA). Não permitida quando todos os trechos já partiram
-        (`RESERVA_UTILIZADA`) ou, por passageiro, quando o cancelamento deixaria menor sem
-        responsável (RN30).
+        `FAMILIA_TARIFARIA` (RN20, RN23, RN24). Os serviços só são devolvidos se a família
+        permitir reembolso; a multa é informativa e `total = tarifa + taxas + servicos` (RN25).
+        Fora do prazo da família ou em família não reembolsável, o cancelamento continua
+        permitido e devolve só as taxas dos trechos não utilizados (RN24), com `motivo`
+        `REEMBOLSO_INTEGRAL_NAO_PERMITIDO`. Não permitida com pagamento em confirmação
+        (`PAGAMENTO_EM_CONFIRMACAO`) ou, por passageiro, quando o cancelamento deixaria menor sem
+        responsável (`CANCELAMENTO_DEIXA_MENOR_SEM_RESPONSAVEL`, RN30).
       parameters:
         - $ref: '#/components/parameters/Localizador'
         - name: passageiroId
@@ -595,11 +661,13 @@ paths:
         Cancela a reserva inteira, liberando assentos e serviços e cancelando os bilhetes.
         Em reserva PAGA ou EMITIDA, gera reembolso com a composição do valor (RN25), pela
         primeira regra que couber: `INTEGRAL_COMPANHIA` (RN21), `DESISTENCIA_24H` (RN22) ou
-        `FAMILIA_TARIFARIA` (RN20, RN23). As taxas dos trechos não partidos são sempre
-        reembolsadas (RN24): fora do prazo da família ou em família não reembolsável, o
-        cancelamento é permitido e reembolsa só as taxas.
+        `FAMILIA_TARIFARIA` (RN20, RN23). As taxas dos trechos não utilizados são sempre
+        reembolsadas (RN24); os serviços só se a família permitir reembolso, e a multa é
+        informativa (RN25). Fora do prazo da família ou em família não reembolsável, o
+        cancelamento é permitido e reembolsa só as taxas, com `aviso`
+        `REEMBOLSO_INTEGRAL_NAO_PERMITIDO` no reembolso.
+        - A XX responde por esses direitos também em voos operados por parceiras (RN39).
         - Recusado enquanto houver pagamento em confirmação (`PAGAMENTO_EM_CONFIRMACAO`).
-        - Recusado quando todos os trechos já partiram (`RESERVA_UTILIZADA`, RN25_REMOVIDA).
         - Para cancelar só alguns passageiros, use `cancelarPassageiro` (RN30).
       parameters:
         - $ref: '#/components/parameters/Localizador'
@@ -629,14 +697,15 @@ paths:
         mantém o estado. Permitido em reserva PENDENTE, PAGA ou EMITIDA.
         - Se houver valor pago, gera reembolso da parte do passageiro (motivo
           `CANCELAMENTO_PASSAGEIRO`), com as mesmas regras do cancelamento da reserva
-          (RN20 a RN24, RN25).
+          (RN20 a RN24, RN25), inclusive o `aviso` `REEMBOLSO_INTEGRAL_NAO_PERMITIDO` quando só
+          as taxas são reembolsadas.
         - Recusado se deixar bebê sem adulto de 18 anos ou mais, ou criança sem adulto e sem
           Passageiro Desacompanhado (`CANCELAMENTO_DEIXA_MENOR_SEM_RESPONSAVEL`): cancele
           antes o menor, ou cancele a reserva inteira.
         - Cancelar o último passageiro ativo cancela a reserva (estado CANCELADA, motivo de
           reembolso `CANCELAMENTO`).
-        - Recusado enquanto houver pagamento em confirmação (`PAGAMENTO_EM_CONFIRMACAO`) e quando
-          todos os trechos já partiram (`RESERVA_UTILIZADA`, RN25_REMOVIDA).
+        - Recusado enquanto houver pagamento em confirmação (`PAGAMENTO_EM_CONFIRMACAO`).
+        - O localizador não muda (RN36).
         - Passageiro já CANCELADO: `RESERVA_ESTADO_INVALIDO`.
 
         Gera o evento `PASSAGEIRO_CANCELADO` (ou `RESERVA_CANCELADA`, se for o último).
@@ -944,6 +1013,10 @@ paths:
       tags: [Ambiente]
       operationId: criarVoo
       summary: Criar voo (RF22)
+      description: |
+        O voo é sempre vendido pela XX (`companhiaMarketing`, `numero` XX, RN37). Sem
+        `companhiaOperadora`, a operadora é a XX. A operadora deve ser a XX ou uma parceira do
+        cadastro de companhias (RF33), em qualquer rota.
       requestBody:
         required: true
         content:
@@ -975,9 +1048,12 @@ paths:
     patch:
       tags: [Ambiente]
       operationId: alterarVooAmbiente
-      summary: Alterar rota, horário ou equipamento do voo (RF23, RF24, RF25)
+      summary: Alterar rota, horário, equipamento ou companhia operadora do voo (RF22, RF23, RF24, RF25)
       description: |
         Alterar um voo gerado cria um registro persistido que tem precedência sobre a geração.
+        A companhia operadora deve ser a XX ou uma parceira cadastrada (RF33). Voo operado por
+        parceira segue as mesmas regras (RN39).
+        O localizador das reservas afetadas não muda (RN36).
         Em cada reserva com o voo, o trecho guarda o voo contratado em `vooAnterior`, recebe
         `avisadoEm` (hora simulada) e `motivoAlteracao`, e o consumidor recebe o evento
         `TRECHO_ALTERADO`. Pelos limites fixos da RN21 (não configuráveis):
@@ -1002,6 +1078,12 @@ paths:
                 partida: { type: string, format: date-time }
                 chegada: { type: string, format: date-time }
                 equipamento: { type: string }
+                companhiaOperadora:
+                  $ref: '#/components/schemas/CodigoCompanhia'
+                  description: Companhia que opera o voo, XX ou parceira cadastrada (RN38)
+                numeroOperador:
+                  $ref: '#/components/schemas/NumeroVoo'
+                  description: Número do voo na companhia operadora
       responses:
         '200':
           description: Voo alterado
@@ -1175,6 +1257,80 @@ paths:
       description: Recusado com `RECURSO_EM_USO` se alguma rota usa o país.
       responses:
         '204': { description: País excluído }
+        default: { $ref: '#/components/responses/Erro' }
+
+  /ambiente/companhias:
+    get:
+      tags: [Ambiente]
+      operationId: listarCompanhias
+      summary: Listar companhias (RF33)
+      description: |
+        Inclui a companhia principal `XX` e as parceiras dos dados iniciais (`LU`, `KK`, `YY`) e
+        as criadas ou alteradas pelo ambiente.
+      responses:
+        '200':
+          description: Companhias
+          headers: { X-Correlacao-Id: { $ref: '#/components/headers/CorrelacaoId' } }
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [companhias]
+                properties:
+                  companhias: { type: array, items: { $ref: '#/components/schemas/Companhia' } }
+        default: { $ref: '#/components/responses/Erro' }
+    post:
+      tags: [Ambiente]
+      operationId: criarCompanhia
+      summary: Criar companhia parceira (RF33)
+      description: |
+        Cria uma parceira (`principal` é sempre falso), com código IATA e nome. A parceira pode
+        operar voos de qualquer rota.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/Companhia' }
+      responses:
+        '201':
+          description: Companhia criada
+          headers: { X-Correlacao-Id: { $ref: '#/components/headers/CorrelacaoId' } }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Companhia' }
+        default: { $ref: '#/components/responses/Erro' }
+
+  /ambiente/companhias/{codigo}:
+    parameters: [{ name: codigo, in: path, required: true, schema: { $ref: '#/components/schemas/CodigoCompanhia' } }]
+    put:
+      tags: [Ambiente]
+      operationId: atualizarCompanhia
+      summary: Atualizar companhia (RF33)
+      description: |
+        Atualiza o nome. Reservas existentes não mudam, pois guardam cópia dos voos (RNF06).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/Companhia' }
+      responses:
+        '200':
+          description: Companhia atualizada
+          headers: { X-Correlacao-Id: { $ref: '#/components/headers/CorrelacaoId' } }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Companhia' }
+        default: { $ref: '#/components/responses/Erro' }
+    delete:
+      tags: [Ambiente]
+      operationId: excluirCompanhia
+      summary: Excluir companhia parceira (RF33)
+      description: |
+        A companhia principal `XX` não pode ser excluída (`COMPANHIA_PRINCIPAL_NAO_EXCLUIVEL`).
+        Parceira que opera voo configurado pelo ambiente é recusada com `RECURSO_EM_USO`.
+        Reservas existentes não são afetadas, pois guardam cópia dos voos (RNF06).
+      responses:
+        '204': { description: Companhia excluída }
         default: { $ref: '#/components/responses/Erro' }
 
   /ambiente/equipamentos:
@@ -1695,9 +1851,9 @@ paths:
       operationId: restaurarAmbiente
       summary: Restaurar o ambiente ao estado inicial (RF31)
       description: |
-        Apaga reservas, eventos, alterações de catálogo e de países e cenários, e zera o
-        relógio. O catálogo e os países voltam aos dados iniciais. Consumidores e chaves são
-        mantidos.
+        Apaga reservas, eventos, alterações de catálogo, de países e de companhias e cenários,
+        e zera o relógio. O catálogo, os países e as companhias voltam aos dados iniciais.
+        Consumidores e chaves são mantidos.
       responses:
         '204': { description: Ambiente restaurado }
         default: { $ref: '#/components/responses/Erro' }
@@ -1754,6 +1910,12 @@ components:
       name: localizador
       in: path
       required: true
+      description: |
+        Localizador da reserva, único e imutável (RN36). Não muda com alteração ou cancelamento
+        de voo pela companhia, reacomodação, troca de voo, correção de nome nem cancelamento de
+        passageiro: a reserva é sempre encontrada por ele. Na API de consumo, a busca é feita
+        dentro do inventário da credencial da chave; reserva de outra credencial responde
+        `RESERVA_NAO_ENCONTRADA` (RN41, RNF02).
       schema: { $ref: '#/components/schemas/LocalizadorValor' }
     IdempotencyKey:
       name: Idempotency-Key
@@ -1800,6 +1962,10 @@ components:
       examples: [45990]
     LocalizadorValor:
       type: string
+      description: |
+        Localizador da reserva (PNR), gerado na criação, único e imutável (RN36). Não muda com
+        ajustes de voo (RN21), reacomodação, troca de voo, correção de nome nem cancelamento de
+        passageiro, nem a associação da reserva ao inventário da credencial que a criou (RN41).
       pattern: '^[A-Z0-9]{6}$'
       examples: [X7K2PQ]
     VooId:
@@ -1814,6 +1980,16 @@ components:
     PassageiroId:
       type: string
       examples: [P1]
+    CodigoCompanhia:
+      type: string
+      description: Código IATA da companhia, 2 caracteres (RNF04)
+      pattern: '^[A-Z0-9]{2}$'
+      examples: [XX]
+    NumeroVoo:
+      type: string
+      description: Código da companhia seguido de 1 a 4 dígitos
+      pattern: '^[A-Z0-9]{2}[0-9]{1,4}$'
+      examples: [XX1234]
     CodigoPais:
       type: string
       description: ISO 3166-1 alfa-2 (RNF04)
@@ -1875,6 +2051,8 @@ components:
       type: string
       description: |
         Código estável (RNF12). Nunca muda de significado nem é reutilizado.
+        Códigos com HTTP `-` não são respostas de erro: são informativos e aparecem em campos
+        como `SimulacaoReembolso.motivo` e `Reembolso.aviso`.
 
         | Código | HTTP | Regra | Ação |
         |---|---|---|---|
@@ -1908,7 +2086,6 @@ components:
         | RESERVA_ESTADO_INVALIDO | 409 | - | Consultar a reserva e verificar o estado |
         | RESERVA_CONFLITO_CONCORRENCIA | 409 | RNF17 | Consultar a reserva e repetir a operação |
         | TROCA_DE_TITULAR | 422 | RN27 | Cancelar o passageiro e fazer nova reserva |
-        | RESERVA_UTILIZADA | 409 | RN25_REMOVIDA | Nenhuma: todos os trechos já partiram |
         | CANCELAMENTO_DEIXA_MENOR_SEM_RESPONSAVEL | 422 | RN30 | Cancelar antes o menor ou cancelar a reserva inteira |
         | PAGAMENTO_EM_CONFIRMACAO | 409 | RN15 | Aguardar a confirmação ou recusa do pagamento |
         | PAGAMENTO_FORA_DO_PRAZO | 409 | RN14 | Fazer nova reserva |
@@ -1918,13 +2095,14 @@ components:
         | EMISSAO_FORA_DO_PRAZO | 409 | RN13 | Fazer nova reserva |
         | ALTERACAO_NAO_PERMITIDA | 422 | RN12 | Consultar as regras da família tarifária |
         | ALTERACAO_PENDENTE_EXISTENTE | 409 | - | Pagar ou aguardar a alteração pendente |
-        | REEMBOLSO_INTEGRAL_NAO_PERMITIDO | 422 | RN20 | Consultar as regras da família tarifária |
+        | REEMBOLSO_INTEGRAL_NAO_PERMITIDO | - | RN20, RN24 | Nenhuma: só as taxas serão reembolsadas; consultar as regras da família tarifária |
         | REEMBOLSO_ESTADO_INVALIDO | 409 | - | Tentar novamente apenas reembolsos recusados |
         | RELOGIO_RETROCESSO | 422 | RF30 | Usar a restauração para voltar o relógio |
         | RECURSO_EM_USO | 409 | - | Remover as dependências antes de excluir |
         | FAMILIA_TARIFARIA_INVALIDA | 422 | RN12 | Garantir bagagem de mão de ao menos 1 volume de 10 kg (ver `campos`) |
         | CATALOGO_SEM_OPCAO_REEMBOLSAVEL | 422 | RN33 | Manter na cabine uma família reembolsável com multa fixa zero e percentual retido de até 5% |
         | SERVICO_AUXILIAR_INVALIDO | 422 | RN31 | Informar preço zero para o serviço de assistência especial |
+        | COMPANHIA_PRINCIPAL_NAO_EXCLUIVEL | 409 | RF33 | Nenhuma: só parceiras podem ser excluídas |
         | ERRO_INTERNO | 500 | RNF09 | Repetir a operação com a mesma Idempotency-Key e informar o correlacaoId se persistir |
       enum:
         - AUTENTICACAO_AUSENTE
@@ -1957,7 +2135,6 @@ components:
         - RESERVA_ESTADO_INVALIDO
         - RESERVA_CONFLITO_CONCORRENCIA
         - TROCA_DE_TITULAR
-        - RESERVA_UTILIZADA
         - CANCELAMENTO_DEIXA_MENOR_SEM_RESPONSAVEL
         - PAGAMENTO_EM_CONFIRMACAO
         - PAGAMENTO_FORA_DO_PRAZO
@@ -1974,12 +2151,17 @@ components:
         - FAMILIA_TARIFARIA_INVALIDA
         - CATALOGO_SEM_OPCAO_REEMBOLSAVEL
         - SERVICO_AUXILIAR_INVALIDO
+        - COMPANHIA_PRINCIPAL_NAO_EXCLUIVEL
         - ERRO_INTERNO
 
     # ─────────── Catálogo ───────────
     Rota:
       type: object
-      required: [origem, destino, paisOrigem, paisDestino, companhia, voosPorDia]
+      description: |
+        Rota configurada: par de aeroportos de origem e destino (IATA), cada um com seu país. Os
+        voos são vendidos pela XX (RN37) e a companhia operadora é definida por voo (RN38). Na busca, os países informados
+        devem conferir com `paisOrigem` e `paisDestino` da rota, senão `ROTA_NAO_ENCONTRADA` (RN35).
+      required: [origem, destino, paisOrigem, paisDestino, voosPorDia]
       properties:
         id: { $ref: '#/components/schemas/RotaId', readOnly: true }
         origem: { $ref: '#/components/schemas/Aeroporto' }
@@ -1990,7 +2172,6 @@ components:
         paisDestino:
           $ref: '#/components/schemas/CodigoPais'
           description: País do aeroporto de destino, cadastrado em países (RF32)
-        companhia: { type: string, pattern: '^[A-Z0-9]{2}$', examples: [XX] }
         internacional:
           type: boolean
           readOnly: true
@@ -2024,13 +2205,36 @@ components:
               fileirasSaidaEmergencia: { type: array, items: { type: integer } }
     Voo:
       type: object
-      required: [id, numero, companhia, origem, destino, partida, chegada, equipamento, situacao]
+      description: |
+        Voo vendido pela XX (`companhiaMarketing`, `numero`) e operado pela `companhiaOperadora`
+        (XX ou parceira), com `numeroOperador` (RN37, RN38).
+      required: [id, companhiaMarketing, numero, companhiaOperadora, numeroOperador, origem, destino, paisOrigem, paisDestino, partida, chegada, equipamento, situacao]
       properties:
         id: { $ref: '#/components/schemas/VooId' }
-        numero: { type: string, examples: [XX1234] }
-        companhia: { type: string }
+        companhiaMarketing:
+          $ref: '#/components/schemas/CodigoCompanhia'
+          const: XX
+          readOnly: true
+          description: Companhia que vende o voo, sempre a principal XX (RN37)
+        numero:
+          $ref: '#/components/schemas/NumeroVoo'
+          description: Número do voo na XX
+        companhiaOperadora:
+          $ref: '#/components/schemas/CodigoCompanhia'
+          description: Companhia que opera o voo, XX ou parceira (RN38)
+          examples: [LU]
+        numeroOperador:
+          $ref: '#/components/schemas/NumeroVoo'
+          description: Número do voo na companhia operadora; igual a `numero` quando a operadora é a XX
+          examples: [LU5678]
         origem: { $ref: '#/components/schemas/Aeroporto' }
         destino: { $ref: '#/components/schemas/Aeroporto' }
+        paisOrigem:
+          $ref: '#/components/schemas/CodigoPais'
+          description: País de origem, o informado na busca (RN35)
+        paisDestino:
+          $ref: '#/components/schemas/CodigoPais'
+          description: País de destino, o informado na busca (RN35)
         partida: { type: string, format: date-time }
         chegada: { type: string, format: date-time }
         equipamento: { type: string }
@@ -2041,13 +2245,26 @@ components:
           description: Apenas na API de ambiente
     DadosVoo:
       type: object
+      description: Os países vêm da rota (`rotaId`). A companhia de marketing é sempre a XX (RN37)
       required: [numero, rotaId, partida, chegada, equipamento]
       properties:
-        numero: { type: string }
+        numero:
+          $ref: '#/components/schemas/NumeroVoo'
+          description: Número do voo na XX
         rotaId: { $ref: '#/components/schemas/RotaId' }
         partida: { type: string, format: date-time }
         chegada: { type: string, format: date-time }
         equipamento: { type: string }
+        companhiaOperadora:
+          $ref: '#/components/schemas/CodigoCompanhia'
+          default: XX
+          description: |
+            XX ou parceira cadastrada (RF33), em qualquer rota
+        numeroOperador:
+          $ref: '#/components/schemas/NumeroVoo'
+          description: |
+            Número do voo na operadora, com o código dela. Obrigatório quando a operadora é
+            parceira; com a XX, é igual a `numero`
     Pais:
       type: object
       description: Regras de entrada de um país (RN07, RN08, RN29, RF32)
@@ -2072,6 +2289,20 @@ components:
           type: boolean
           default: false
           description: Gênero do passageiro obrigatório quando o país está na viagem, como nos EUA (RN29)
+    Companhia:
+      type: object
+      description: |
+        Companhia principal ou parceira (RN37, RF33). A principal é a `XX`, única e não
+        excluível; parceiras iniciais: `LU`, `KK` e `YY`. Qualquer parceira pode operar voos de
+        qualquer rota.
+      required: [codigo, nome]
+      properties:
+        codigo: { $ref: '#/components/schemas/CodigoCompanhia' }
+        nome: { type: string, examples: [Companhia XX] }
+        principal:
+          type: boolean
+          readOnly: true
+          description: Verdadeiro só para a XX. Companhias criadas pelo ambiente são sempre parceiras
     FamiliaTarifaria:
       type: object
       description: |
@@ -2082,8 +2313,9 @@ components:
           limitada ao valor da tarifa (RN23).
         - Cada cabine deve manter ao menos uma família com reembolso permitido, multa fixa zero e
           percentual retido de no máximo 5% (`CATALOGO_SEM_OPCAO_REEMBOLSAVEL`, RN33).
-        - O reembolso governa só a tarifa e os serviços: as taxas dos trechos não partidos são
-          sempre reembolsadas (RN24).
+        - O reembolso governa só a tarifa e os serviços: as taxas dos trechos não utilizados são
+          sempre reembolsadas (RN24), e os serviços só são devolvidos se `reembolso.permitido` (RN25).
+        - Vale em todos os trechos, inclusive nos operados por parceiras (RN40).
       required: [codigo, nome, cabine, bagagem, assentoIncluso, emissao, alteracao, reembolso]
       properties:
         codigo: { type: string, examples: [LIGHT] }
@@ -2183,10 +2415,22 @@ components:
           description: Uma para ida, duas para ida e volta, até seis para múltiplos trechos
           items:
             type: object
-            required: [origem, destino, data]
+            description: |
+              Países obrigatórios (RN35): devem existir no cadastro de países, senão
+              `REQUISICAO_INVALIDA`; se há rota configurada para o par de aeroportos, devem
+              conferir com ela, senão `ROTA_NAO_ENCONTRADA`. Entram na semente determinística
+              `hash(semente, paisOrigem, origem, paisDestino, destino, data)`.
+            required: [origem, paisOrigem, destino, paisDestino, data]
             properties:
               origem: { $ref: '#/components/schemas/Aeroporto' }
+              paisOrigem:
+                $ref: '#/components/schemas/CodigoPais'
+                description: País do aeroporto de origem (RN35)
               destino: { $ref: '#/components/schemas/Aeroporto' }
+              paisDestino:
+                $ref: '#/components/schemas/CodigoPais'
+                description: País do aeroporto de destino (RN35)
+                examples: [PT]
               data: { type: string, format: date }
         passageiros:
           type: object
@@ -2206,14 +2450,21 @@ components:
       type: object
       required: [id, validaAte, jornadas, familiaTarifaria, cabine, preco]
       properties:
-        id: { type: string, description: Identificador opaco e assinado }
+        id: { type: string, description: 'Identificador opaco e assinado; inclui os países de cada jornada (RN35)' }
         validaAte: { type: string, format: date-time }
         jornadas:
           type: array
+          description: Voos vendidos pela XX, com a companhia operadora de cada um (RN37, RN38)
           items:
             type: object
-            required: [voos]
+            required: [paisOrigem, paisDestino, voos]
             properties:
+              paisOrigem:
+                $ref: '#/components/schemas/CodigoPais'
+                description: País de origem informado na busca (RN35)
+              paisDestino:
+                $ref: '#/components/schemas/CodigoPais'
+                description: País de destino informado na busca (RN35)
               voos: { type: array, minItems: 1, items: { $ref: '#/components/schemas/Voo' } }
               duracaoMinutos: { type: integer }
         familiaTarifaria:
@@ -2419,11 +2670,19 @@ components:
               assento: { type: string }
         bilhetes:
           type: array
+          description: |
+            Bilhetes emitidos sempre pela XX (RN37). A companhia operadora de cada trecho está em
+            `trechos[].voo.companhiaOperadora` (RN38).
           items:
             type: object
-            required: [numero, situacao, emitidoEm]
+            required: [numero, companhiaEmissora, situacao, emitidoEm]
             properties:
               numero: { type: string, pattern: '^[0-9]{13}$' }
+              companhiaEmissora:
+                $ref: '#/components/schemas/CodigoCompanhia'
+                const: XX
+                readOnly: true
+                description: Companhia que emite o bilhete, sempre a principal XX (RN37)
               situacao: { type: string, enum: [EMITIDO, CANCELADO] }
               emitidoEm: { type: string, format: date-time }
     Trecho:
@@ -2432,7 +2691,11 @@ components:
       properties:
         numero: { type: integer, minimum: 1 }
         jornada: { type: integer, minimum: 1 }
-        voo: { $ref: '#/components/schemas/Voo' }
+        voo:
+          $ref: '#/components/schemas/Voo'
+          description: |
+            Cópia do voo contratado, com a companhia operadora (RN38). Ajustes do voo atualizam
+            só esta cópia; o localizador não muda (RN36)
         cabine: { $ref: '#/components/schemas/Cabine' }
         situacao:
           type: string
@@ -2552,8 +2815,9 @@ components:
     ComposicaoReembolso:
       type: object
       description: |
-        Composição do valor reembolsado (RN25). `total` = `tarifa` + `taxas` + `servicos`;
-        `multa` é informativa e já foi descontada de `tarifa`.
+        Composição do valor reembolsado (RN25), igual na simulação e no reembolso.
+        `total` = `tarifa` + `taxas` + `servicos`; a `tarifa` já vem líquida da multa, e a
+        `multa` é só informativa.
       required: [moeda, tarifa, taxas, servicos, multa, total]
       properties:
         moeda: { $ref: '#/components/schemas/Moeda' }
@@ -2562,14 +2826,21 @@ components:
           description: Tarifa devolvida, já descontada a multa. Zero fora do prazo da família ou em família não reembolsável (RN20)
         taxas:
           $ref: '#/components/schemas/Valor'
-          description: Taxas dos trechos não partidos, sempre devolvidas (RN24)
+          description: Taxas dos trechos não utilizados, sempre devolvidas (RN24)
         servicos:
           $ref: '#/components/schemas/Valor'
-          description: Serviços dos trechos não partidos, devolvidos quando a tarifa é reembolsável
+          description: |
+            Serviços auxiliares pagos, devolvidos só se a família tarifária permite reembolso
+            (`reembolso.permitido`), nas mesmas condições da tarifa (RN20, RN25); senão zero.
+            Integrais em INTEGRAL_COMPANHIA e DESISTENCIA_24H
         multa:
           $ref: '#/components/schemas/Valor'
-          description: Multa fixa + percentual retido, limitada à tarifa (RN23). Zero em INTEGRAL_COMPANHIA e DESISTENCIA_24H
-        total: { $ref: '#/components/schemas/Valor' }
+          description: |
+            Informativa: multa fixa + percentual retido, já descontada de `tarifa` e limitada a
+            ela (RN23, RN25). Não entra no `total`. Zero em INTEGRAL_COMPANHIA e DESISTENCIA_24H
+        total:
+          $ref: '#/components/schemas/Valor'
+          description: '`tarifa` + `taxas` + `servicos` (RN25)'
     SimulacaoReembolso:
       description: |
         Simulação do reembolso do cancelamento da reserva ou de um passageiro (RF17). Regra de
@@ -2581,12 +2852,19 @@ components:
         - type: object
           required: [permitido, valorPago, regra]
           properties:
-            permitido: { type: boolean }
+            permitido:
+              type: boolean
+              description: |
+                Se o cancelamento simulado pode ser feito agora. Continua verdadeiro quando só as
+                taxas são reembolsadas (família não reembolsável ou fora do prazo, RN20, RN24)
             motivo:
               $ref: '#/components/schemas/CodigoErro'
               description: |
-                Presente quando não permitido, por exemplo `RESERVA_UTILIZADA`,
-                `PAGAMENTO_EM_CONFIRMACAO` ou `CANCELAMENTO_DEIXA_MENOR_SEM_RESPONSAVEL`
+                Quando `permitido` é falso, a causa: `PAGAMENTO_EM_CONFIRMACAO` ou
+                `CANCELAMENTO_DEIXA_MENOR_SEM_RESPONSAVEL` (RN30). Quando `permitido` é verdadeiro,
+                só aparece como `REEMBOLSO_INTEGRAL_NAO_PERMITIDO`: a família não permite
+                reembolso da tarifa e dos serviços (ou o prazo passou) e só as taxas são
+                reembolsadas (RN20, RN24). Não bloqueia o cancelamento
             passageiroId:
               $ref: '#/components/schemas/PassageiroId'
               description: Presente quando a simulação é do cancelamento de um passageiro (RN30)
@@ -2612,6 +2890,12 @@ components:
               type: string
               enum: [INTEGRAL_COMPANHIA, DESISTENCIA_24H, FAMILIA_TARIFARIA]
               description: Regra de cálculo do cancelamento (RN20 a RN24). Ausente em `REDUCAO_VALOR`
+            aviso:
+              $ref: '#/components/schemas/CodigoErro'
+              description: |
+                Informativo, não bloqueante. `REEMBOLSO_INTEGRAL_NAO_PERMITIDO` quando a família não
+                permite reembolso da tarifa e dos serviços (ou o prazo passou) e só as taxas são
+                reembolsadas (RN20, RN24). Ausente nos demais casos
             passageiroId:
               $ref: '#/components/schemas/PassageiroId'
               description: Presente só no cancelamento individual (`CANCELAMENTO_PASSAGEIRO`)

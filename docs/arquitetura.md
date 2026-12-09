@@ -6,8 +6,8 @@ Termos no glossário da [especificação de requisitos](Especificacao-requisitos
 
 O sistema é um único processo que expõe duas APIs HTTP sobre a mesma base:
 
-- **API de consumo** (`/v1`) - usada pelos consumidores (agências, OTAs, integradores) para adquirir passagens (RF01 a RF18).
-- **API de ambiente** (`/v1/ambiente`) - usada para configurar e manipular o simulador (RF19 a RF32).
+- **API de consumo** (`/v1`) - usada pelos consumidores (agências, OTAs, integradores) para adquirir passagens e consultar o próprio inventário de reservas (RF01 a RF18, RF34).
+- **API de ambiente** (`/v1/ambiente`) - usada para configurar e manipular o simulador (RF19 a RF33).
 
 Voos e ofertas são gerados de forma determinística a cada requisição (RNF05, RNF06). Só são persistidos os dados do usuário: reservas, configurações alteradas pelo ambiente, consumidores e dados de controle (idempotência, prazos, eventos).
 
@@ -44,14 +44,15 @@ flowchart LR
 | AD09 | Valores monetários em inteiros na menor unidade da moeda | Sem erro de arredondamento de ponto flutuante | RN11 |
 | AD10 | Versionamento por caminho (`/v1`) | Mudanças incompatíveis geram nova versão, sem quebrar consumidores | RNF20 |
 | AD11 | Limites regulatórios como constantes do domínio (30min, 1h, 72h, 4h, 24h, 7 dias) | São regras da norma, não do catálogo: o ambiente não pode alterá-los e os testes não dependem de configuração | RN21, RN22, RN32 |
-| AD12 | País como configuração do ambiente, com dados iniciais | Regras de entrada (documento, validade, gênero) variam por país e precisam ser testáveis sem mudar código | RN07, RN08, RN29, RF32 |
+| AD12 | País como configuração do ambiente, com dados iniciais | Regras de entrada (documento, validade, gênero) variam por país e precisam ser testáveis sem mudar código | RN07, RN08, RN29, RN35, RF32 |
+| AD13 | Companhia (principal e parceiras) como configuração do ambiente, com dados iniciais | Codeshare precisa ser testável sem mudar código; a principal XX é fixa | RN37, RF33 |
 
 ## Camadas e pacotes
 
 ```
 cmd/airline-sim/          ponto de entrada: configuração, injeção de dependências, servidor
 internal/
-  dominio/                entidades, regras de negócio (RN01-RN34), invariantes e limites regulatórios. Sem E/S
+  dominio/                entidades, regras de negócio (RN01-RN41), invariantes e limites regulatórios. Sem E/S
   aplicacao/              casos de uso (um por RF), transações, idempotência, emissão de eventos
   gerador/                geração determinística de voos, ofertas, mapas de assentos e ocupação
   relogio/                relógio simulado (agora = hora real + deslocamento)
@@ -81,16 +82,22 @@ Regras de dependência:
 Toda geração parte de uma **semente** e da **versão do catálogo**:
 
 - A semente é um valor fixo da instância, configurável na inicialização e restaurado no RF31.
-- A versão do catálogo é incrementada a cada alteração feita pelo ambiente em rotas, equipamentos, voos, tarifas, taxas, famílias tarifárias ou serviços auxiliares.
+- A versão do catálogo é incrementada a cada alteração feita pelo ambiente em rotas, equipamentos, voos, companhias, tarifas, taxas, famílias tarifárias ou serviços auxiliares.
 
-Um voo é gerado a partir de `hash(semente, origem, destino, data)`. A mesma busca sempre produz os mesmos voos, com os mesmos números, horários e equipamentos (RNF06).
+Um voo é gerado a partir de `hash(semente, paisOrigem, origem, paisDestino, destino, data)`, com os países informados na busca (RN35). A mesma busca sempre produz os mesmos voos, com os mesmos números, horários, equipamentos e operadoras (RNF06). Os países definem se o voo é doméstico ou internacional.
+
+Antes da geração, o caso de uso valida cada jornada: país fora do cadastro responde `REQUISICAO_INVALIDA` (com o campo); se há rota configurada para o par de aeroportos com países diferentes dos informados, `ROTA_NAO_ENCONTRADA`.
+
+### Companhia operadora
+
+Todo voo é vendido pela XX (`companhiaMarketing`, `numero` XX, RN37). A `companhiaOperadora` é escolhida a partir da semente do voo entre a XX e as parceiras cadastradas. `numeroOperador` também sai da semente, ou é igual a `numero` quando a operadora é a XX.
 
 ### Precedência
 
 Para cada rota e data, o gerador:
 
 1. Gera os voos a partir da semente.
-2. Aplica as alterações persistidas pelo ambiente (voo criado, alterado ou cancelado, RF22 a RF25), que têm precedência sobre os gerados.
+2. Aplica as alterações persistidas pelo ambiente (voo criado, alterado ou cancelado, inclusive a operadora, RF22 a RF25), que têm precedência sobre os gerados.
 3. Aplica os cenários ativos (RF29).
 
 ### Alteração de voo pela companhia (RN21)
@@ -100,7 +107,7 @@ Alteração de voo pelo ambiente e cenários `VOO_ATRASADO` e `VOO_CANCELADO` at
 - com direito: trecho vai a ALTERADO (ou CANCELADO), com `direitoReacomodacao` verdadeiro;
 - sem direito: trecho continua CONFIRMADO com o voo atualizado, e o consumidor só é notificado.
 
-Em ambos, `vooAnterior` guarda o voo contratado e `avisadoEm` recebe o "agora" do relógio simulado no momento da alteração. Regras completas no [domínio](dominio.md#trecho).
+Em ambos, `vooAnterior` guarda o voo contratado e `avisadoEm` recebe o "agora" do relógio simulado no momento da alteração. Voos operados por parceira seguem as mesmas regras (RN39). Regras completas no [domínio](dominio.md#trecho).
 
 ### Identificador de voo
 
@@ -110,7 +117,7 @@ Em ambos, `vooAnterior` guarda o voo contratado e `avisadoEm` recebe o "agora" d
 
 A oferta não é persistida. Seu identificador é um token opaco, `base64url(carga) + "." + assinatura`, onde:
 
-- **carga**: versão do formato, versão do catálogo, voos (identificadores), família tarifária, cabine, quantidade por tipo de passageiro, preço total, moeda, validade.
+- **carga**: versão do formato, versão do catálogo, voos (identificadores), `paisOrigem` e `paisDestino` de cada jornada, família tarifária, cabine, quantidade por tipo de passageiro, preço total, moeda, validade.
 - **assinatura**: HMAC-SHA256 da carga com a chave secreta da instância, truncado.
 
 Ao tarifar ou reservar, o sistema:
@@ -138,31 +145,43 @@ A unicidade do assento (RN19) é garantida por índice único `(voo_id, assento)
 
 | Tabela | Conteúdo |
 |---|---|
-| `reserva` | localizador (PK), consumidor, estado, versão, documento JSON, prazos, data de expurgo |
+| `reserva` | localizador (PK imutável, RN36), consumidor (dono do inventário, RN41), estado, versão, criada_em, datas do primeiro e do último voo, documento JSON, prazos, data de expurgo. Índice por `(consumidor, criada_em)` |
 | `assento_ocupado` | voo, assento, localizador. Único por `(voo_id, assento)` |
 | `prazo` | localizador, tipo, referência (id do reembolso, no tipo `REEMBOLSO`), vence_em. Índice por `vence_em` |
 | `idempotencia` | consumidor, chave, hash da requisição, resposta, criada_em |
 | `evento` | outbox: id, consumidor, localizador, tipo, carga, tentativas, próxima tentativa, entregue_em |
 | `consumidor` | id, nome, hash da chave, perfil (consumo/ambiente), `pais` de venda (padrão BR), URL e segredo de webhook |
-| `rota`, `equipamento`, `voo_alteracao`, `familia_tarifaria`, `tarifa`, `taxa`, `servico_auxiliar` | configurações criadas ou alteradas pelo ambiente. A rota guarda país de origem e de destino |
+| `rota`, `equipamento`, `voo_alteracao`, `familia_tarifaria`, `tarifa`, `taxa`, `servico_auxiliar` | configurações criadas ou alteradas pelo ambiente. A rota guarda país de origem e de destino; `voo_alteracao` pode guardar a companhia operadora |
 | `pais` | configurações de país criadas ou alteradas pelo ambiente (RF32): código, `aceitaIdentidadeDe`, `validadeMinimaMeses`, `exigeGenero` |
+| `companhia` | companhias criadas ou alteradas pelo ambiente (RF33): `codigo` (IATA), `nome`, `principal` |
 | `cenario` | regras de simulação (RF29) |
 | `instancia` | semente, versão do catálogo, deslocamento do relógio, versão do esquema |
 
 As chaves de acesso são guardadas apenas como hash (SHA-256). A chave em texto só é exibida na criação.
 
+O localizador é gerado na criação da reserva e nunca muda (RN36). Ajustes de voo (RN21, cenários de voo), reacomodação, troca de voo, correção de nome e cancelamento de passageiro atualizam o documento JSON da reserva (inclusive a cópia do voo no trecho), mantendo a mesma linha, o mesmo localizador e o mesmo consumidor (RN41).
+
+### Inventário de reservas (RN41, RF10, RF34)
+
+- Toda reserva fica no inventário do consumidor que a criou (`reserva.consumidor`). Consulta (RF10) e listagem (RF34) filtram sempre pelo consumidor da chave; reserva de outro consumidor responde `RESERVA_NAO_ENCONTRADA` (RNF02).
+- A listagem usa o índice `(consumidor, criada_em)`, ordenada da mais recente para a mais antiga, com filtros por `estado`, data de criação (`criadaDe`/`criadaAte`) e data do voo (`vooDe`/`vooAte`, sobre as datas do primeiro e do último voo).
+- Paginação por cursor, no mesmo padrão da listagem do ambiente (RF20): parâmetros `limite` (1 a 100, padrão 20) e `cursor`; a resposta traz `itens` e `proximoCursor` (nulo na última página). O cursor é opaco e codifica `(criada_em, localizador)` da última reserva da página.
+
 ### Dados iniciais
 
-O catálogo e os países iniciais são embutidos no binário; as tabelas de configuração guardam só o que o ambiente cria, altera ou exclui. Os dados iniciais cumprem as invariantes do catálogo:
+O catálogo, os países e as companhias iniciais são embutidos no binário; as tabelas de configuração guardam só o que o ambiente cria, altera ou exclui. Os dados iniciais cumprem as invariantes do catálogo:
 
 - toda família tarifária com bagagem de mão mínima (RN12);
 - em cada cabine, uma família reembolsável com multa fixa zero e percentual retido ≤ 5 (RN33);
 - serviço `ASSISTENCIA_ESPECIAL` com preço zero (RN31);
-- países: `BR`; Mercosul e associados (`AR`, `UY`, `PY`, `CL`, `BO`, `PE`, `CO`, `EC`, `VE`), aceitando a identidade uns dos outros e de `BR`; `US` com `exigeGenero` e `validadeMinimaMeses` 6; `PT` com `validadeMinimaMeses` 3 (regra Schengen) e sem aceitar identidade de `BR`, usado nas rotas de exemplo GRU-LIS).
+- países: `BR`; Mercosul e associados (`AR`, `UY`, `PY`, `CL`, `BO`, `PE`, `CO`, `EC`, `VE`), aceitando a identidade uns dos outros e de `BR`; `US` com `exigeGenero` e `validadeMinimaMeses` 6; `PT` com `validadeMinimaMeses` 3 (regra Schengen) e sem aceitar identidade de `BR`, usado nas rotas de exemplo GRU-LIS);
+- companhias: `XX` principal; parceiras `LU`, `KK`, `YY`.
 
 ### Validação de configurações
 
 As invariantes do catálogo (RN12, RN31, RN33) são verificadas no domínio. O caso de uso do ambiente monta o catálogo resultante (dados iniciais + alterações + mudança pedida), pede a validação ao domínio e, se violada, recusa a mudança na mesma transação, sem gravar nada. A RN33 é verificada na criação, alteração e exclusão de família tarifária, sobre as famílias da cabine afetada (`CATALOGO_SEM_OPCAO_REEMBOLSAVEL`).
+
+- Companhias (RF33): a principal não é excluível (`COMPANHIA_PRINCIPAL_NAO_EXCLUIVEL`); parceira usada por voo configurado não é excluída (`RECURSO_EM_USO`).
 
 ### Concorrência e isolamento
 
@@ -232,7 +251,7 @@ Os cenários são avaliados nos pontos de extensão dos casos de uso (pagamento,
 
 - Autenticação por `Authorization: Bearer <chave>` em todos os endpoints, exceto a especificação OpenAPI e a verificação de saúde (RNF01).
 - Perfis separados: chave de consumo só acessa `/v1`, chave de ambiente só acessa `/v1/ambiente` (RNF02).
-- Toda consulta de reserva filtra pelo consumidor da chave. Reserva de outro consumidor responde `RESERVA_NAO_ENCONTRADA`, sem revelar que existe (RNF02).
+- Toda consulta e listagem de reserva filtra pelo consumidor da chave (inventário, RN41). Reserva de outro consumidor responde `RESERVA_NAO_ENCONTRADA`, sem revelar que existe (RNF02).
 - Na primeira inicialização, sem nenhuma chave de ambiente, o sistema usa a chave da variável `AIRLINE_SIM_CHAVE_AMBIENTE` ou gera uma e a grava no arquivo `chave-ambiente` do diretório de dados, com permissão restrita. A chave nunca vai para o log.
 - Pagamentos aceitam apenas cartões de teste (números reservados para teste, como os de prefixo `4000 0000 0000`). Qualquer outro número é recusado com `PAGAMENTO_CARTAO_NAO_FICTICIO` (RNF03).
 - O CVV só existe em memória durante o pagamento: nunca é persistido (nem na reserva, nem na idempotência, nem no outbox) e nunca é logado (RNF03).
@@ -297,7 +316,7 @@ docker run -p 8080:8080 -v sim:/dados airline-sim
 
 ## Restauração (RF31)
 
-Apaga reservas, prazos, eventos, idempotência, alterações de catálogo e de países e cenários. Zera o deslocamento do relógio e restaura a semente, a versão do catálogo e os países iniciais. Mantém os consumidores e suas chaves, para que os testes possam continuar sem nova configuração.
+Apaga reservas, prazos, eventos, idempotência, alterações de catálogo, de países e de companhias e cenários. Zera o deslocamento do relógio e restaura a semente, a versão do catálogo, os países e as companhias iniciais. Mantém os consumidores e suas chaves, para que os testes possam continuar sem nova configuração.
 
 ## Testes (RNF17, RNF18)
 

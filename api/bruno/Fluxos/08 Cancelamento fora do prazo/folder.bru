@@ -4,7 +4,9 @@ meta {
 }
 
 docs {
-  Cancelamento depois do limite de 2h antes do embarque: a tarifa não é devolvida (RN20), mas as
-  taxas dos trechos não partidos são sempre reembolsadas (RN24, RN25). O relógio é avançado até
+  Cancelamento depois do limite de 2h antes do embarque: o cancelamento é permitido, mas a tarifa
+  e os serviços não são devolvidos (RN20, RN25); as taxas dos trechos não utilizados são sempre
+  reembolsadas (RN24). A simulação traz `motivo` e o reembolso traz `aviso`
+  `REEMBOLSO_INTEGRAL_NAO_PERMITIDO`, sem bloquear o cancelamento. O relógio é avançado até
   90 min antes do primeiro voo, o que também encerra a janela de desistência em 24h (RN22).
 }

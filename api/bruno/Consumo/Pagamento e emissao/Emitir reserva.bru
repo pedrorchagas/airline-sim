@@ -24,11 +24,18 @@ tests {
     expect(r.estado).to.equal("EMITIDA");
     r.passageiros.forEach(p => expect(p.bilhetes).to.have.length.greaterThan(0));
   });
+
+  test("bilhetes emitidos pela XX (RN37)", function () {
+    res.getBody().passageiros.forEach(p =>
+      p.bilhetes.forEach(b => expect(b.companhiaEmissora).to.equal("XX"))
+    );
+  });
 }
 
 docs {
   **RF14** - Emite os bilhetes. Passageiros sem assento recebem um aleatório, com crianças perto
-  de um adulto (RN17, RN18).
+  de um adulto (RN17, RN18). Todo bilhete é emitido pela XX (`companhiaEmissora`, RN37); a
+  operadora de cada trecho está em `trechos[].voo.companhiaOperadora` (RN38).
 
   Erros: `PAGAMENTO_NAO_CONFIRMADO` (RN14), `EMISSAO_FORA_DO_PRAZO` (RN13), `RESERVA_ESTADO_INVALIDO`.
 }

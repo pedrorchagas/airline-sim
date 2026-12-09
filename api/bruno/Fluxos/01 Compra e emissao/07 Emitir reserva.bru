@@ -30,4 +30,11 @@ tests {
       else expect(p.assentos).to.have.length.greaterThan(0);
     });
   });
+
+  test("bilhetes emitidos pela XX (RN37)", function () {
+    res.getBody().passageiros.forEach(p => {
+      expect(p.bilhetes).to.have.length.greaterThan(0);
+      p.bilhetes.forEach(b => expect(b.companhiaEmissora).to.equal("XX"));
+    });
+  });
 }

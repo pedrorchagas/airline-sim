@@ -28,16 +28,21 @@ tests {
 docs {
   **RF15** - Cancela a reserva inteira, libera assentos e serviços e cancela bilhetes.
   Em reserva PAGA ou EMITIDA, gera reembolso (guardado em `reembolsoId`) com a composição
-  `tarifa`, `taxas`, `servicos`, `multa` e `total` (RN25), pela primeira regra que couber:
+  `tarifa`, `taxas`, `servicos`, `multa` e `total` (RN25), pela primeira regra que couber. A
+  `multa` é informativa (`total = tarifa + taxas + servicos`) e os serviços só são devolvidos se
+  a família permitir reembolso (RN25).
+
 
   - `INTEGRAL_COMPANHIA`: voo alterado ou cancelado pela companhia (RN21).
   - `DESISTENCIA_24H`: até 24h após o primeiro pagamento, em reserva feita com 7 dias ou mais de
     antecedência do primeiro voo; reembolso integral sem multa (RN22).
   - `FAMILIA_TARIFARIA`: regras da família (RN20, RN23). Fora do prazo ou em família não
-    reembolsável, o cancelamento é permitido e devolve só as taxas dos trechos não partidos (RN24).
+    reembolsável, o cancelamento é permitido e devolve só as taxas dos trechos não utilizados
+    (RN24), com `aviso` `REEMBOLSO_INTEGRAL_NAO_PERMITIDO` no reembolso.
 
   O reembolso deve ser concluído até `concluirAte` (criação + 7 dias, RN32).
   Para cancelar só um passageiro, use **Cancelar passageiro** (RN30).
+  A XX responde por esses direitos também em voos operados por parceiras (RN39).
 
-  Erros: `PAGAMENTO_EM_CONFIRMACAO`, `RESERVA_ESTADO_INVALIDO`, `RESERVA_UTILIZADA` (RN25_REMOVIDA).
+  Erros: `PAGAMENTO_EM_CONFIRMACAO`, `RESERVA_ESTADO_INVALIDO`.
 }

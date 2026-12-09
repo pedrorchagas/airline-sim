@@ -38,6 +38,9 @@ docs {
   3. Preencha as variáveis secretas:
      - `chaveAmbiente`: gerada na primeira inicialização (arquivo `dados/chave-ambiente`) ou definida por `AIRLINE_SIM_CHAVE_AMBIENTE`.
      - `chaveConsumo`: crie com **Ambiente > Consumidores > Criar consumidor** (a requisição guarda a chave na variável automaticamente).
+  4. Rota padrão: `origem`/`destino` (IATA, padrão `GRU`/`LIS`) com `paisOrigem`/`paisDestino`
+     (ISO 3166-1 alfa-2, padrão `BR`/`PT`). Os países são obrigatórios em toda jornada da busca de
+     ofertas (RN35) e devem conferir com a rota; ao trocar a rota, troque também os países.
 
   ## Organização
   - **Sistema**: saúde e especificação, sem autenticação.
