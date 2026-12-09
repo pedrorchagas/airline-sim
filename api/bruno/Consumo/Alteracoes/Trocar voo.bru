@@ -1,0 +1,40 @@
+meta {
+  name: Trocar voo ou data
+  type: http
+  seq: 2
+}
+
+post {
+  url: {{baseUrl}}/reservas/{{localizador}}/alteracoes
+  body: json
+  auth: inherit
+}
+
+body:json {
+  {
+    "trechos": [
+      1
+    ],
+    "ofertaId": "{{ofertaId}}"
+  }
+}
+
+tests {
+  test("status 200", function () {
+    expect(res.getStatus()).to.equal(200);
+  });
+
+  test("tem identificador de correlação (RNF16)", function () {
+    expect(res.getHeader("x-correlacao-id")).to.be.a("string");
+  });
+}
+
+docs {
+  **RF12** - Substitui jornadas inteiras.
+  - PENDENTE: aplicada na hora.
+  - PAGA/EMITIDA com diferença a pagar: `AGUARDANDO_PAGAMENTO` até o pagamento.
+  - Diferença negativa: aplicada e gera reembolso.
+  - Trecho alterado ou cancelado pela companhia: sem custo (RN21).
+
+  Erros: `ALTERACAO_NAO_PERMITIDA` (RN12), `ALTERACAO_PENDENTE_EXISTENTE`.
+}

@@ -1,0 +1,36 @@
+meta {
+  name: Avançar relógio até depois do prazo
+  type: http
+  seq: 4
+}
+
+post {
+  url: {{baseUrl}}/ambiente/relogio/avanco
+  body: json
+  auth: bearer
+}
+
+auth:bearer {
+  token: {{chaveAmbiente}}
+}
+
+body:json {
+  {
+    "ate": "{{avancarAte}}"
+  }
+}
+
+script:pre-request {
+  const prazo = new Date(bru.getVar("prazoPagamento"));
+  bru.setVar("avancarAte", new Date(prazo.getTime() + 60 * 1000).toISOString());
+}
+
+tests {
+  test("status 200", function () {
+    expect(res.getStatus()).to.equal(200);
+  });
+
+  test("tem identificador de correlação (RNF16)", function () {
+    expect(res.getHeader("x-correlacao-id")).to.be.a("string");
+  });
+}

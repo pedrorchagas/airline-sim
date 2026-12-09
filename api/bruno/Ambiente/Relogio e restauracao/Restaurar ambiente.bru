@@ -1,0 +1,21 @@
+meta {
+  name: Restaurar ambiente
+  type: http
+  seq: 3
+}
+
+post {
+  url: {{baseUrl}}/ambiente/restauracao
+  body: none
+  auth: inherit
+}
+
+tests {
+  test("status 204", function () {
+    expect(res.getStatus()).to.equal(204);
+  });
+}
+
+docs {
+  **RF31** - Apaga reservas, eventos, alterações de catálogo e de países e cenários e zera o relógio. Mantém consumidores e chaves.
+}

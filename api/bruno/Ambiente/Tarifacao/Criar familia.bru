@@ -1,0 +1,70 @@
+meta {
+  name: Criar família tarifária
+  type: http
+  seq: 2
+}
+
+post {
+  url: {{baseUrl}}/ambiente/familias-tarifarias
+  body: json
+  auth: inherit
+}
+
+body:json {
+  {
+    "codigo": "FLEX",
+    "nome": "Flex",
+    "cabine": "ECONOMICA",
+    "bagagem": {
+      "mao": {
+        "quantidade": 1,
+        "pesoKg": 10
+      },
+      "despachada": {
+        "quantidade": 1,
+        "pesoKg": 23
+      }
+    },
+    "assentoIncluso": true,
+    "emissao": {
+      "prazoHorasAposReserva": 24
+    },
+    "alteracao": {
+      "permitido": true,
+      "multa": 0,
+      "moeda": "BRL",
+      "ateHorasAntesEmbarque": 2
+    },
+    "reembolso": {
+      "permitido": true,
+      "multa": 15000,
+      "moeda": "BRL",
+      "percentualRetido": 0,
+      "ateHorasAntesEmbarque": 2
+    }
+  }
+}
+
+tests {
+  test("status 201", function () {
+    expect(res.getStatus()).to.equal(201);
+  });
+
+  test("tem identificador de correlação (RNF16)", function () {
+    expect(res.getHeader("x-correlacao-id")).to.be.a("string");
+  });
+}
+
+docs {
+  **RF27** - Regras de bagagem, assento, emissão, alteração e reembolso (RN12, RN13, RN20, RN23).
+
+  - Bagagem de mão de ao menos 1 volume de 10 kg; a despachada pode ser zero (RN12).
+  - Multa e percentual retido somados nunca passam da tarifa (RN23).
+  - O reembolso da família governa só a tarifa e os serviços: as taxas dos trechos não partidos
+    são sempre devolvidas (RN24).
+  - Cada cabine deve manter ao menos uma família com reembolso permitido, multa fixa zero e
+    percentual retido de até 5% (RN34).
+
+  Erros: `FAMILIA_TARIFARIA_INVALIDA` (bagagem de mão abaixo do mínimo),
+  `CATALOGO_SEM_OPCAO_REEMBOLSAVEL`.
+}

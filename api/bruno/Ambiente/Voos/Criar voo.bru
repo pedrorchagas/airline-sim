@@ -1,0 +1,40 @@
+meta {
+  name: Criar voo
+  type: http
+  seq: 2
+}
+
+post {
+  url: {{baseUrl}}/ambiente/voos
+  body: json
+  auth: inherit
+}
+
+body:json {
+  {
+    "numero": "SM9001",
+    "rotaId": "{{origem}}-{{destino}}",
+    "partida": "{{dataIda}}T22:00:00-03:00",
+    "chegada": "{{dataIda}}T23:59:00-03:00",
+    "equipamento": "320"
+  }
+}
+
+script:post-response {
+  const v = res.getBody();
+  if (v && v.id) bru.setVar("vooId", v.id);
+}
+
+tests {
+  test("status 201", function () {
+    expect(res.getStatus()).to.equal(201);
+  });
+
+  test("tem identificador de correlação (RNF16)", function () {
+    expect(res.getHeader("x-correlacao-id")).to.be.a("string");
+  });
+}
+
+docs {
+  **RF22** - Cria um voo extra na rota.
+}

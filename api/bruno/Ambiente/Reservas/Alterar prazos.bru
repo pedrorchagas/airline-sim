@@ -1,0 +1,31 @@
+meta {
+  name: Alterar prazos da reserva
+  type: http
+  seq: 3
+}
+
+patch {
+  url: {{baseUrl}}/ambiente/reservas/{{localizador}}
+  body: json
+  auth: inherit
+}
+
+body:json {
+  {
+    "prazoPagamento": "2027-01-01T10:00:00-03:00"
+  }
+}
+
+tests {
+  test("status 200", function () {
+    expect(res.getStatus()).to.equal(200);
+  });
+
+  test("tem identificador de correlação (RNF16)", function () {
+    expect(res.getHeader("x-correlacao-id")).to.be.a("string");
+  });
+}
+
+docs {
+  **RF20, RNF18** - Antecipa ou adia prazos para preparar cenários de teste.
+}

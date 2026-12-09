@@ -1,0 +1,57 @@
+auth {
+  mode: bearer
+}
+
+auth:bearer {
+  token: {{chaveConsumo}}
+}
+
+script:pre-request {
+  // Datas de viagem padrão: 30 e 37 dias a partir de hoje, se o ambiente não definir.
+  function dataDaqui(dias) {
+    const d = new Date(Date.now() + dias * 24 * 60 * 60 * 1000);
+    return d.toISOString().slice(0, 10);
+  }
+  if (!bru.getVar("dataIda")) bru.setVar("dataIda", bru.getEnvVar("dataIda") || dataDaqui(30));
+  if (!bru.getVar("dataVolta")) bru.setVar("dataVolta", bru.getEnvVar("dataVolta") || dataDaqui(37));
+
+  // Idempotency-Key automática nas operações de escrita (RNF10), se a requisição não definir uma.
+  const metodo = req.getMethod();
+  if (["POST", "PUT", "PATCH", "DELETE"].includes(metodo) && !req.getHeader("Idempotency-Key")) {
+    req.setHeader("Idempotency-Key", "bruno-" + Date.now() + "-" + Math.random().toString(36).slice(2, 10));
+  }
+
+  // Identificador de correlação (RNF16), para localizar a requisição nos logs.
+  if (!req.getHeader("X-Correlacao-Id")) {
+    req.setHeader("X-Correlacao-Id", "bruno-" + Date.now().toString(36) + Math.random().toString(36).slice(2, 8));
+  }
+}
+
+docs {
+  # Airline Sim
+
+  Coleção Bruno da API do simulador. O contrato completo está em `api/openapi.yaml`.
+
+  ## Configuração
+  1. Suba o simulador (`airline-sim`, porta 8080).
+  2. Selecione o ambiente **Local**.
+  3. Preencha as variáveis secretas:
+     - `chaveAmbiente`: gerada na primeira inicialização (arquivo `dados/chave-ambiente`) ou definida por `AIRLINE_SIM_CHAVE_AMBIENTE`.
+     - `chaveConsumo`: crie com **Ambiente > Consumidores > Criar consumidor** (a requisição guarda a chave na variável automaticamente).
+
+  ## Organização
+  - **Sistema**: saúde e especificação, sem autenticação.
+  - **Consumo**: um request por endpoint da API de consumo (chave de consumo).
+  - **Ambiente**: um request por endpoint da API de ambiente (chave de ambiente, definida na pasta).
+  - **Fluxos**: cenários de ponta a ponta para o Runner. Cada fluxo começa restaurando o ambiente.
+
+  ## Automático em toda requisição
+  - `Idempotency-Key` nas operações de escrita, se não houver uma (RNF10).
+  - `X-Correlacao-Id`, devolvido na resposta e presente nos logs (RNF16).
+  - `dataIda` e `dataVolta`, a 30 e 37 dias de hoje, se o ambiente não as definir.
+
+  ## Variáveis de execução
+  Preenchidas pelos scripts de resposta e usadas nos requests seguintes:
+  `ofertaId`, `localizador`, `prazoPagamento`, `saldoDevido`, `moeda`, `vooId`, `pagamentoId`, `reembolsoId`, `consumidorId`, `cenarioId`
+  e, em alguns fluxos, `partida` (partida do primeiro voo) e `avancarAte`.
+}

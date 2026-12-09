@@ -1,0 +1,21 @@
+meta {
+  name: Desfazer alterações do voo
+  type: http
+  seq: 8
+}
+
+delete {
+  url: {{baseUrl}}/ambiente/voos/{{vooId}}
+  body: none
+  auth: inherit
+}
+
+tests {
+  test("status 204", function () {
+    expect(res.getStatus()).to.equal(204);
+  });
+}
+
+docs {
+  **RF22** - Volta o voo à forma gerada. Erro `RECURSO_EM_USO` se houver reservas com ele.
+}

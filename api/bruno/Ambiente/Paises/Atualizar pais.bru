@@ -1,0 +1,35 @@
+meta {
+  name: Atualizar país
+  type: http
+  seq: 3
+}
+
+put {
+  url: {{baseUrl}}/ambiente/paises/JP
+  body: json
+  auth: inherit
+}
+
+body:json {
+  {
+    "codigo": "JP",
+    "nome": "Japão",
+    "aceitaIdentidadeDe": [],
+    "validadeMinimaMeses": 6,
+    "exigeGenero": true
+  }
+}
+
+tests {
+  test("status 200", function () {
+    expect(res.getStatus()).to.equal(200);
+  });
+
+  test("tem identificador de correlação (RNF16)", function () {
+    expect(res.getHeader("x-correlacao-id")).to.be.a("string");
+  });
+}
+
+docs {
+  **RF32** - Vale para as próximas validações de documento e gênero (RN07, RN08, RN30).
+}

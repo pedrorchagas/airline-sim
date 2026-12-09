@@ -1,0 +1,59 @@
+meta {
+  name: Atualizar passageiros e contato
+  type: http
+  seq: 3
+}
+
+patch {
+  url: {{baseUrl}}/reservas/{{localizador}}
+  body: json
+  auth: inherit
+}
+
+body:json {
+  {
+    "contato": {
+      "email": "novo@exemplo.com",
+      "telefone": "+5511988887777"
+    },
+    "passageiros": [
+      {
+        "id": "P2",
+        "genero": "M",
+        "documento": {
+          "tipo": "PASSAPORTE",
+          "numero": "FX200002",
+          "paisEmissor": "BR",
+          "nacionalidade": "BR",
+          "validade": "2035-01-01"
+        }
+      }
+    ]
+  }
+}
+
+tests {
+  test("status 200", function () {
+    expect(res.getStatus()).to.equal(200);
+  });
+
+  test("tem identificador de correlação (RNF16)", function () {
+    expect(res.getHeader("x-correlacao-id")).to.be.a("string");
+  });
+}
+
+docs {
+  **RF11** - Atualiza contato e dados de passageiros: documento de viagem (`documento`), gênero
+  (`genero`), nascimento e correção de nome. Opcionalmente envie `If-Match` com a `versao`
+  da reserva para evitar sobrescrever alterações concorrentes.
+
+  - Os dados resultantes são revalidados (RN07, RN08, RN30) e os avisos recalculados (RN29).
+  - Correção de nome (RN27): permitida em qualquer estado, sem custo, se a soma das distâncias de
+    edição de nome e sobrenome for no máximo 3 e o nascimento não mudar no mesmo pedido. Em reserva
+    EMITIDA, os bilhetes do passageiro são reemitidos sem custo.
+  - Acima disso é troca de titular (RN28): cancele o passageiro e faça nova reserva.
+  - Não se aplica a passageiros CANCELADOS.
+
+  Erros: `TROCA_DE_TITULAR`, `DOCUMENTO_OBRIGATORIO`, `DOCUMENTO_NAO_ACEITO`, `DOCUMENTO_VENCIDO`,
+  `GENERO_OBRIGATORIO`, `RESERVA_CONFLITO_CONCORRENCIA`.
+}
