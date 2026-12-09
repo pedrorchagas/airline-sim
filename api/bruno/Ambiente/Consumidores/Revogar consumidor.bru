@@ -1,0 +1,21 @@
+meta {
+  name: Revogar consumidor
+  type: http
+  seq: 5
+}
+
+delete {
+  url: {{baseUrl}}/ambiente/consumidores/{{consumidorId}}
+  body: none
+  auth: inherit
+}
+
+tests {
+  test("status 204", function () {
+    expect(res.getStatus()).to.equal(204);
+  });
+}
+
+docs {
+  **RF26** - A chave deixa de funcionar imediatamente. As reservas são mantidas.
+}

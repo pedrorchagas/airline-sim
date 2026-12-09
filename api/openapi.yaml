@@ -1,0 +1,3011 @@
+openapi: 3.1.0
+info:
+  title: Airline Sim
+  version: 1.0.0
+  description: |
+    Simulador de companhia aérea para testes de integração de consumidores
+    (agências, OTAs e integradores).
+
+    - **API de consumo** (`/v1`, tag *Consumo*): aquisição de passagens. Exige chave de consumo.
+    - **API de ambiente** (`/v1/ambiente`, tag *Ambiente*): configuração e manipulação do simulador. Exige chave de ambiente.
+
+    Regras de negócio (RN), requisitos (RF/RNF) e estados estão em `docs/`.
+
+    A companhia principal do simulador é a `XX`, que vende todas as ofertas e reservas
+    e emite todos os bilhetes; os voos podem ser operados por companhias parceiras (codeshare),
+    sempre informadas como `companhiaOperadora` (RN37, RN38).
+
+    ## Convenções
+    - Datas e horas em ISO 8601 com fuso horário (RNF04). Datas sem hora no formato `AAAA-MM-DD`.
+    - Aeroportos e companhias em códigos IATA, moedas em ISO 4217 e países em ISO 3166-1 alfa-2 (RNF04).
+    - Valores monetários são inteiros na menor unidade da moeda (centavos), acompanhados da moeda.
+    - Toda resposta traz o cabeçalho `X-Correlacao-Id` (RNF16). O consumidor pode enviá-lo na requisição.
+    - Operações que alteram reservas, pagamentos e reembolsos exigem `Idempotency-Key` (RNF10).
+    - Erros seguem a RFC 9457 (`application/problem+json`), com `codigo` estável e `acao` de recuperação (RNF11, RNF12).
+    - Listas são paginadas por cursor (`limite` e `cursor`).
+
+    ## Avisos
+    Avisos são alertas não bloqueantes registrados no passageiro (`avisos`), recalculados a cada
+    alteração da reserva, como `AUTORIZACAO_MENOR_NECESSARIA` (RN28). Não impedem a operação.
+
+    ## Nomenclatura
+    - **Jornada**: deslocamento entre uma origem e um destino pedidos na busca (ida, volta ou um dos múltiplos trechos). Pode ter conexões.
+    - **Trecho**: um voo da reserva. Uma jornada com uma conexão gera dois trechos.
+servers:
+  - url: http://localhost:8080/v1
+security:
+  - chave: []
+tags:
+  - name: Consumo
+    description: Aquisição de passagens (RF01 a RF18 e RF34)
+  - name: Ambiente
+    description: Configuração e manipulação do simulador (RF19 a RF33)
+  - name: Sistema
+    description: Saúde e especificação
+
+paths:
+  # ───────────────────────────── Sistema ─────────────────────────────
+  /saude:
+    get:
+      tags: [Sistema]
+      operationId: saude
+      summary: Verificar se o serviço está no ar
+      security: []
+      responses:
+        '200':
+          description: Serviço no ar
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  situacao: { type: string, const: OK }
+                  versao: { type: string, examples: ['1.0.0'] }
+
+  /openapi.yaml:
+    get:
+      tags: [Sistema]
+      operationId: especificacao
+      summary: Obter esta especificação
+      security: []
+      responses:
+        '200':
+          description: Especificação OpenAPI
+          content:
+            application/yaml: {}
+
+  # ───────────────────────────── Consumo ─────────────────────────────
+  /rotas:
+    get:
+      tags: [Consumo]
+      operationId: consultarRotas
+      summary: Consultar rotas (RF01)
+      description: |
+        Lista as rotas configuradas, com o país de cada aeroporto. Todos os filtros são opcionais:
+        a consulta não gera voos. Use os países da rota em `paisOrigem` e `paisDestino` da busca
+        de ofertas (RN35).
+      parameters:
+        - { name: origem, in: query, schema: { $ref: '#/components/schemas/Aeroporto' } }
+        - { name: destino, in: query, schema: { $ref: '#/components/schemas/Aeroporto' } }
+        - { name: paisOrigem, in: query, schema: { $ref: '#/components/schemas/CodigoPais' } }
+        - { name: paisDestino, in: query, schema: { $ref: '#/components/schemas/CodigoPais' } }
+        - $ref: '#/components/parameters/Limite'
+        - $ref: '#/components/parameters/Cursor'
+      responses:
+        '200':
+          description: Rotas operadas
+          headers: { X-Correlacao-Id: { $ref: '#/components/headers/CorrelacaoId' } }
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/Pagina'
+                  - type: object
+                    properties:
+                      itens: { type: array, items: { $ref: '#/components/schemas/Rota' } }
+        default: { $ref: '#/components/responses/Erro' }
+
+  /ofertas/busca:
+    post:
+      tags: [Consumo]
+      operationId: buscarOfertas
+      summary: Buscar ofertas (RF02)
+      description: |
+        Busca ofertas de ida, ida e volta ou múltiplos trechos. A mesma busca sempre
+        devolve as mesmas ofertas, para a mesma configuração do ambiente (RNF06).
+        Voos com partida em menos de 3h não são ofertados (RN09).
+
+        Cada jornada informa `paisOrigem` e `paisDestino` (ISO 3166-1 alfa-2), obrigatórios,
+        além dos aeroportos e da data (RN35). Eles entram na geração determinística (semente
+        `hash(semente, paisOrigem, origem, paisDestino, destino, data)`), definem se o voo é
+        doméstico ou internacional e valem para as regras que dependem de país (RN07, RN08, RN21,
+        RN28, RN29).
+        - País fora do cadastro de países: `REQUISICAO_INVALIDA`, com o campo em `campos`.
+        - Rota configurada para o par de aeroportos com países diferentes dos informados:
+          `ROTA_NAO_ENCONTRADA`.
+
+        Todo voo é vendido pela XX (`companhiaMarketing`, número XX) e pode ser operado por uma
+        parceira, informada em `companhiaOperadora` e `numeroOperador` (RN37, RN38). Nos voos
+        gerados, a operadora é escolhida pela semente entre a XX e as parceiras cadastradas (RF33).
+
+        A moeda segue o país de venda do consumidor da chave (RN34): para consumidores do
+        Brasil (`BR`), os preços são sempre em BRL, e `moeda` diferente de BRL é recusada com
+        `MOEDA_NAO_PERMITIDA`. Nos demais países, vale a moeda informada (ISO 4217).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/BuscaOfertas' }
+      responses:
+        '200':
+          description: Ofertas encontradas (lista vazia se não houver)
+          headers: { X-Correlacao-Id: { $ref: '#/components/headers/CorrelacaoId' } }
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [ofertas]
+                properties:
+                  ofertas:
+                    type: array
+                    maxItems: 50
+                    items: { $ref: '#/components/schemas/Oferta' }
+        default: { $ref: '#/components/responses/Erro' }
+
+  /ofertas/{ofertaId}/tarifacao:
+    post:
+      tags: [Consumo]
+      operationId: tarifarOferta
+      summary: Tarifar oferta (RF03)
+      description: |
+        Confirma disponibilidade e preço da oferta e devolve um novo identificador,
+        com nova validade (RN10). Se o preço mudou, a resposta traz o novo preço e
+        `precoAlterado: true`.
+      parameters: [{ $ref: '#/components/parameters/OfertaId' }]
+      responses:
+        '200':
+          description: Oferta tarifada
+          headers: { X-Correlacao-Id: { $ref: '#/components/headers/CorrelacaoId' } }
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [oferta, precoAlterado]
+                properties:
+                  oferta: { $ref: '#/components/schemas/Oferta' }
+                  precoAlterado: { type: boolean }
+                  precoAnterior: { $ref: '#/components/schemas/Preco' }
+        default: { $ref: '#/components/responses/Erro' }
+
+  /ofertas/{ofertaId}/regras:
+    get:
+      tags: [Consumo]
+      operationId: consultarRegrasOferta
+      summary: Consultar regras tarifárias da oferta (RF04)
+      parameters: [{ $ref: '#/components/parameters/OfertaId' }]
+      responses:
+        '200':
+          description: Regras da família tarifária da oferta (RN12, RN13, RN20, RN23)
+          headers: { X-Correlacao-Id: { $ref: '#/components/headers/CorrelacaoId' } }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/FamiliaTarifaria' }
+        default: { $ref: '#/components/responses/Erro' }
+
+  /ofertas/{ofertaId}/servicos:
+    get:
+      tags: [Consumo]
+      operationId: consultarServicosOferta
+      summary: Consultar serviços auxiliares disponíveis para a oferta (RF05)
+      parameters: [{ $ref: '#/components/parameters/OfertaId' }]
+      responses:
+        '200':
+          description: Serviços auxiliares disponíveis
+          headers: { X-Correlacao-Id: { $ref: '#/components/headers/CorrelacaoId' } }
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [servicos]
+                properties:
+                  servicos: { type: array, items: { $ref: '#/components/schemas/ServicoAuxiliar' } }
+        default: { $ref: '#/components/responses/Erro' }
+
+  /ofertas/{ofertaId}/mapa-assentos:
+    get:
+      tags: [Consumo]
+      operationId: consultarMapaAssentosOferta
+      summary: Consultar mapa de assentos de um voo da oferta (RF07)
+      parameters:
+        - $ref: '#/components/parameters/OfertaId'
+        - name: vooId
+          in: query
+          required: true
+          schema: { $ref: '#/components/schemas/VooId' }
+      responses:
+        '200':
+          description: Mapa de assentos
+          headers: { X-Correlacao-Id: { $ref: '#/components/headers/CorrelacaoId' } }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/MapaAssentos' }
+        default: { $ref: '#/components/responses/Erro' }
+
+  /reservas:
+    get:
+      tags: [Consumo]
+      operationId: listarReservasInventario
+      summary: Listar reservas do inventário (RF34)
+      description: |
+        Lista só as reservas do inventário da credencial da chave, isto é, as criadas por ela
+        (RN41, RNF02). Reservas de outros consumidores nunca aparecem. Ordenadas da mais recente
+        para a mais antiga (data de criação).
+
+        Filtros opcionais:
+        - `estado`: estado da reserva.
+        - `criadaDe` / `criadaAte`: data de criação da reserva (inclusive).
+        - `vooDe` / `vooAte`: datas dos voos da reserva; `vooDe` é comparado com a data do
+          primeiro voo e `vooAte` com a data do último voo (inclusive).
+      parameters:
+        - $ref: '#/components/parameters/Limite'
+        - $ref: '#/components/parameters/Cursor'
+        - { name: estado, in: query, schema: { $ref: '#/components/schemas/EstadoReserva' } }
+        - { name: criadaDe, in: query, description: Data de criação inicial (inclusive), schema: { type: string, format: date } }
+        - { name: criadaAte, in: query, description: Data de criação final (inclusive), schema: { type: string, format: date } }
+        - { name: vooDe, in: query, description: Data mínima do primeiro voo da reserva (inclusive), schema: { type: string, format: date } }
+        - { name: vooAte, in: query, description: Data máxima do último voo da reserva (inclusive), schema: { type: string, format: date } }
+      responses:
+        '200':
+          description: Reservas do inventário da credencial, da mais recente para a mais antiga
+          headers: { X-Correlacao-Id: { $ref: '#/components/headers/CorrelacaoId' } }
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/Pagina'
+                  - type: object
+                    properties:
+                      itens: { type: array, items: { $ref: '#/components/schemas/Reserva' } }
+        default: { $ref: '#/components/responses/Erro' }
+    post:
+      tags: [Consumo]
+      operationId: reservarOferta
+      summary: Reservar oferta (RF08)
+      description: |
+        Cria a reserva no estado PENDENTE. Valida RN01 a RN09, RN29 e a validade da oferta (RN10).
+        - Em voo internacional, todo passageiro precisa de documento de viagem
+          (`DOCUMENTO_OBRIGATORIO`); IDENTIDADE só é aceita se todos os países da viagem, fora o
+          emissor, aceitam a identidade desse país, senão é exigido PASSAPORTE
+          (`DOCUMENTO_NAO_ACEITO`, RN07).
+        - O documento deve valer até o último voo somado à validade mínima do país de destino
+          mais exigente (`DOCUMENTO_VENCIDO`, RN08).
+        - O gênero é obrigatório quando algum país da viagem o exige (`GENERO_OBRIGATORIO`, RN29).
+        - Menor sem passageiro de 18 anos ou mais na reserva não impede a reserva: o passageiro
+          recebe o aviso `AUTORIZACAO_MENOR_NECESSARIA` (RN28).
+
+        Se o preço recalculado for diferente do preço da oferta, recusa com
+        `OFERTA_PRECO_ALTERADO`.
+      parameters: [{ $ref: '#/components/parameters/IdempotencyKey' }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/NovaReserva' }
+      responses:
+        '201':
+          description: Reserva criada
+          headers:
+            X-Correlacao-Id: { $ref: '#/components/headers/CorrelacaoId' }
+            Location: { schema: { type: string }, description: '/v1/reservas/{localizador}' }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Reserva' }
+        default: { $ref: '#/components/responses/Erro' }
+
+  /reservas/{localizador}:
+    parameters: [{ $ref: '#/components/parameters/Localizador' }]
+    get:
+      tags: [Consumo]
+      operationId: consultarReserva
+      summary: Consultar reserva (RF10)
+      description: |
+        Busca a reserva pelo localizador dentro do inventário da credencial da chave (RN36, RN41).
+        Reserva criada por outra credencial responde `RESERVA_NAO_ENCONTRADA` (RNF02).
+        Alterações nos voos da reserva não mudam o localizador nem o inventário.
+
+        Inclui os avisos de cada passageiro (`passageiros[].avisos`, RN28).
+      responses:
+        '200':
+          description: Reserva
+          headers: { X-Correlacao-Id: { $ref: '#/components/headers/CorrelacaoId' } }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Reserva' }
+        default: { $ref: '#/components/responses/Erro' }
+    patch:
+      tags: [Consumo]
+      operationId: atualizarReserva
+      summary: Atualizar dados de passageiros e contato (RF11)
+      description: |
+        Atualiza contato e dados de passageiros: documento de viagem, gênero, nascimento e
+        correção de nome. Não altera a quantidade nem o tipo de passageiros, e não se aplica a
+        passageiros CANCELADOS. Os dados resultantes são revalidados (RN07, RN08, RN29) e os
+        avisos recalculados (RN28).
+        - Correção de nome (RN26): permitida em qualquer estado, sem custo, quando a soma das
+          distâncias de edição de nome e sobrenome (sem diferenciar maiúsculas e acentos) é no
+          máximo 3 e a data de nascimento não muda no mesmo pedido. Em reserva EMITIDA, os
+          bilhetes do passageiro são cancelados e reemitidos sem custo. O localizador não muda (RN36).
+        - Acima desse limite, ou com mudança de nascimento junto com o nome, é troca de titular,
+          recusada com `TROCA_DE_TITULAR` (RN27): cancele o passageiro e faça nova reserva.
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+        - $ref: '#/components/parameters/IfMatch'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              minProperties: 1
+              properties:
+                contato: { $ref: '#/components/schemas/Contato' }
+                passageiros:
+                  type: array
+                  items:
+                    type: object
+                    required: [id]
+                    properties:
+                      id: { $ref: '#/components/schemas/PassageiroId' }
+                      nome: { type: string }
+                      sobrenome: { type: string }
+                      nascimento: { type: string, format: date }
+                      genero: { $ref: '#/components/schemas/Genero' }
+                      documento: { $ref: '#/components/schemas/DocumentoViagem' }
+      responses:
+        '200':
+          description: Reserva atualizada
+          headers: { X-Correlacao-Id: { $ref: '#/components/headers/CorrelacaoId' } }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Reserva' }
+        default: { $ref: '#/components/responses/Erro' }
+
+  /reservas/{localizador}/servicos:
+    parameters: [{ $ref: '#/components/parameters/Localizador' }]
+    post:
+      tags: [Consumo]
+      operationId: adicionarServicos
+      summary: Adicionar serviços auxiliares (RF06)
+      description: |
+        Em reserva PENDENTE, o serviço é incluído e o preço atualizado.
+        Em reserva PAGA ou EMITIDA, é criada uma alteração pendente, efetivada após o
+        pagamento da diferença.
+      parameters: [{ $ref: '#/components/parameters/IdempotencyKey' }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [servicos]
+              properties:
+                servicos:
+                  type: array
+                  minItems: 1
+                  items: { $ref: '#/components/schemas/PedidoServico' }
+      responses:
+        '200':
+          description: Serviços incluídos ou alteração pendente criada
+          headers: { X-Correlacao-Id: { $ref: '#/components/headers/CorrelacaoId' } }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Reserva' }
+        default: { $ref: '#/components/responses/Erro' }
+
+  /reservas/{localizador}/servicos/{servicoId}:
+    parameters:
+      - $ref: '#/components/parameters/Localizador'
+      - { name: servicoId, in: path, required: true, schema: { type: string } }
+    delete:
+      tags: [Consumo]
+      operationId: removerServico
+      summary: Remover serviço auxiliar (RF06)
+      description: |
+        Remove o serviço. Em reserva paga ou emitida, gera reembolso da diferença conforme
+        a regra da família tarifária. O serviço de Passageiro Desacompanhado não pode ser
+        removido enquanto houver criança sem adulto (RN05).
+      parameters: [{ $ref: '#/components/parameters/IdempotencyKey' }]
+      responses:
+        '200':
+          description: Serviço removido
+          headers: { X-Correlacao-Id: { $ref: '#/components/headers/CorrelacaoId' } }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Reserva' }
+        default: { $ref: '#/components/responses/Erro' }
+
+  /reservas/{localizador}/mapa-assentos:
+    get:
+      tags: [Consumo]
+      operationId: consultarMapaAssentosReserva
+      summary: Consultar mapa de assentos de um trecho da reserva (RF07)
+      parameters:
+        - $ref: '#/components/parameters/Localizador'
+        - name: trecho
+          in: query
+          required: true
+          schema: { type: integer, minimum: 1 }
+      responses:
+        '200':
+          description: Mapa de assentos, com os assentos da própria reserva indicados
+          headers: { X-Correlacao-Id: { $ref: '#/components/headers/CorrelacaoId' } }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/MapaAssentos' }
+        default: { $ref: '#/components/responses/Erro' }
+
+  /reservas/{localizador}/assentos:
+    put:
+      tags: [Consumo]
+      operationId: reservarAssentos
+      summary: Reservar assentos (RF09)
+      description: |
+        Marca ou troca os assentos dos passageiros informados. Valida RN03, RN18 e RN19.
+        Se a família tarifária não inclui assento (RN12), o serviço de assento marcado
+        é incluído com seu preço e segue a mesma regra de `adicionarServicos`.
+      parameters:
+        - $ref: '#/components/parameters/Localizador'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [assentos]
+              properties:
+                assentos:
+                  type: array
+                  minItems: 1
+                  items: { $ref: '#/components/schemas/AssentoPassageiro' }
+      responses:
+        '200':
+          description: Assentos marcados ou alteração pendente criada
+          headers: { X-Correlacao-Id: { $ref: '#/components/headers/CorrelacaoId' } }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Reserva' }
+        default: { $ref: '#/components/responses/Erro' }
+
+  /reservas/{localizador}/alteracoes/simulacao:
+    post:
+      tags: [Consumo]
+      operationId: simularAlteracao
+      summary: Simular troca de voo ou data (RF12)
+      description: Calcula a diferença de valores e a multa sem alterar a reserva.
+      parameters: [{ $ref: '#/components/parameters/Localizador' }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/PedidoAlteracao' }
+      responses:
+        '200':
+          description: Simulação
+          headers: { X-Correlacao-Id: { $ref: '#/components/headers/CorrelacaoId' } }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Alteracao' }
+        default: { $ref: '#/components/responses/Erro' }
+
+  /reservas/{localizador}/alteracoes:
+    post:
+      tags: [Consumo]
+      operationId: trocarVoo
+      summary: Trocar voo ou data (RF12)
+      description: |
+        Substitui trechos da reserva pelos voos de uma nova oferta.
+        - Reserva PENDENTE: aplicada imediatamente, com novo preço.
+        - Reserva PAGA ou EMITIDA com diferença a pagar: cria alteração pendente, efetivada
+          após o pagamento (situação `AGUARDANDO_PAGAMENTO`).
+        - Diferença negativa: aplicada imediatamente e gera reembolso.
+        - Trecho com `direitoReacomodacao` (ALTERADO ou CANCELADO pela companhia): reacomodação
+          sem custo (RN21).
+        - Troca voluntária: a multa (fixa + percentual retido) nunca ultrapassa a tarifa (RN23).
+        Na efetivação em reserva EMITIDA, os bilhetes antigos são cancelados e novos são emitidos.
+        O localizador não muda (RN36).
+      parameters:
+        - $ref: '#/components/parameters/Localizador'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/PedidoAlteracao' }
+      responses:
+        '200':
+          description: Alteração efetivada ou aguardando pagamento
+          headers: { X-Correlacao-Id: { $ref: '#/components/headers/CorrelacaoId' } }
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [alteracao, reserva]
+                properties:
+                  alteracao: { $ref: '#/components/schemas/Alteracao' }
+                  reserva: { $ref: '#/components/schemas/Reserva' }
+        default: { $ref: '#/components/responses/Erro' }
+
+  /reservas/{localizador}/trechos/{trecho}/aceite:
+    post:
+      tags: [Consumo]
+      operationId: aceitarAlteracaoTrecho
+      summary: Aceitar alteração de voo feita pela companhia
+      description: |
+        Leva o trecho de ALTERADO para CONFIRMADO, mantendo o novo voo, que passa a ser o
+        voo contratado (RN21).
+      parameters:
+        - $ref: '#/components/parameters/Localizador'
+        - { name: trecho, in: path, required: true, schema: { type: integer, minimum: 1 } }
+        - $ref: '#/components/parameters/IdempotencyKey'
+      responses:
+        '200':
+          description: Alteração aceita
+          headers: { X-Correlacao-Id: { $ref: '#/components/headers/CorrelacaoId' } }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Reserva' }
+        default: { $ref: '#/components/responses/Erro' }
+
+  /reservas/{localizador}/pagamentos:
+    parameters: [{ $ref: '#/components/parameters/Localizador' }]
+    post:
+      tags: [Consumo]
+      operationId: pagar
+      summary: Realizar pagamento (RF13)
+      description: |
+        Cria um pagamento EM_CONFIRMACAO. O valor deve ser igual ao saldo devido da reserva
+        ou da alteração pendente informada. Aceito até 30min antes do prazo de emissão (RN14).
+        Só cartões de teste são aceitos (RNF03). A confirmação é assíncrona e leva no
+        máximo 30min (RN16); acompanhe pelo evento ou consultando o pagamento.
+      parameters: [{ $ref: '#/components/parameters/IdempotencyKey' }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/NovoPagamento' }
+      responses:
+        '202':
+          description: Pagamento recebido, em confirmação
+          headers: { X-Correlacao-Id: { $ref: '#/components/headers/CorrelacaoId' } }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Pagamento' }
+        default: { $ref: '#/components/responses/Erro' }
+
+  /reservas/{localizador}/pagamentos/{pagamentoId}:
+    get:
+      tags: [Consumo]
+      operationId: consultarPagamento
+      summary: Consultar pagamento
+      parameters:
+        - $ref: '#/components/parameters/Localizador'
+        - { name: pagamentoId, in: path, required: true, schema: { type: string } }
+      responses:
+        '200':
+          description: Pagamento
+          headers: { X-Correlacao-Id: { $ref: '#/components/headers/CorrelacaoId' } }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Pagamento' }
+        default: { $ref: '#/components/responses/Erro' }
+
+  /reservas/{localizador}/emissao:
+    post:
+      tags: [Consumo]
+      operationId: emitir
+      summary: Emitir reserva (RF14)
+      description: |
+        Emite um bilhete por passageiro (RN14). Passageiros sem assento recebem assento
+        aleatório, com crianças próximas de um adulto (RN17, RN18).
+      parameters:
+        - $ref: '#/components/parameters/Localizador'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      responses:
+        '200':
+          description: Reserva emitida
+          headers: { X-Correlacao-Id: { $ref: '#/components/headers/CorrelacaoId' } }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Reserva' }
+        default: { $ref: '#/components/responses/Erro' }
+
+  /reservas/{localizador}/reembolso/simulacao:
+    post:
+      tags: [Consumo]
+      operationId: simularReembolso
+      summary: Simular reembolso do cancelamento (RF17)
+      description: |
+        Calcula o valor que seria reembolsado se a reserva, ou só o passageiro informado em
+        `passageiroId`, fosse cancelado agora, com a composição do valor (RN25). Aplica a
+        primeira regra que couber: `INTEGRAL_COMPANHIA` (RN21), `DESISTENCIA_24H` (RN22) ou
+        `FAMILIA_TARIFARIA` (RN20, RN23, RN24). Os serviços só são devolvidos se a família
+        permitir reembolso; a multa é informativa e `total = tarifa + taxas + servicos` (RN25).
+        Fora do prazo da família ou em família não reembolsável, o cancelamento continua
+        permitido e devolve só as taxas dos trechos não utilizados (RN24), com `motivo`
+        `REEMBOLSO_INTEGRAL_NAO_PERMITIDO`. Não permitida com pagamento em confirmação
+        (`PAGAMENTO_EM_CONFIRMACAO`) ou, por passageiro, quando o cancelamento deixaria menor sem
+        responsável (`CANCELAMENTO_DEIXA_MENOR_SEM_RESPONSAVEL`, RN30).
+      parameters:
+        - $ref: '#/components/parameters/Localizador'
+        - name: passageiroId
+          in: query
+          required: false
+          description: Simula o cancelamento só deste passageiro (RN30). Sem ele, simula o da reserva inteira.
+          schema: { $ref: '#/components/schemas/PassageiroId' }
+      responses:
+        '200':
+          description: Simulação
+          headers: { X-Correlacao-Id: { $ref: '#/components/headers/CorrelacaoId' } }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SimulacaoReembolso' }
+        default: { $ref: '#/components/responses/Erro' }
+
+  /reservas/{localizador}/cancelamento:
+    post:
+      tags: [Consumo]
+      operationId: cancelar
+      summary: Cancelar reserva (RF15)
+      description: |
+        Cancela a reserva inteira, liberando assentos e serviços e cancelando os bilhetes.
+        Em reserva PAGA ou EMITIDA, gera reembolso com a composição do valor (RN25), pela
+        primeira regra que couber: `INTEGRAL_COMPANHIA` (RN21), `DESISTENCIA_24H` (RN22) ou
+        `FAMILIA_TARIFARIA` (RN20, RN23). As taxas dos trechos não utilizados são sempre
+        reembolsadas (RN24); os serviços só se a família permitir reembolso, e a multa é
+        informativa (RN25). Fora do prazo da família ou em família não reembolsável, o
+        cancelamento é permitido e reembolsa só as taxas, com `aviso`
+        `REEMBOLSO_INTEGRAL_NAO_PERMITIDO` no reembolso.
+        - A XX responde por esses direitos também em voos operados por parceiras (RN39).
+        - Recusado enquanto houver pagamento em confirmação (`PAGAMENTO_EM_CONFIRMACAO`).
+        - Para cancelar só alguns passageiros, use `cancelarPassageiro` (RN30).
+      parameters:
+        - $ref: '#/components/parameters/Localizador'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      responses:
+        '200':
+          description: Reserva cancelada
+          headers: { X-Correlacao-Id: { $ref: '#/components/headers/CorrelacaoId' } }
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [reserva]
+                properties:
+                  reserva: { $ref: '#/components/schemas/Reserva' }
+                  reembolso: { $ref: '#/components/schemas/Reembolso' }
+        default: { $ref: '#/components/responses/Erro' }
+
+  /reservas/{localizador}/passageiros/{passageiroId}/cancelamento:
+    post:
+      tags: [Consumo]
+      operationId: cancelarPassageiro
+      summary: Cancelar passageiro da reserva (RF15)
+      description: |
+        Cancela um passageiro, liberando seus assentos e serviços e cancelando seus bilhetes (RN30).
+        O passageiro vai para a situação CANCELADO e permanece no registro da reserva; a reserva
+        mantém o estado. Permitido em reserva PENDENTE, PAGA ou EMITIDA.
+        - Se houver valor pago, gera reembolso da parte do passageiro (motivo
+          `CANCELAMENTO_PASSAGEIRO`), com as mesmas regras do cancelamento da reserva
+          (RN20 a RN24, RN25), inclusive o `aviso` `REEMBOLSO_INTEGRAL_NAO_PERMITIDO` quando só
+          as taxas são reembolsadas.
+        - Recusado se deixar bebê sem adulto de 18 anos ou mais, ou criança sem adulto e sem
+          Passageiro Desacompanhado (`CANCELAMENTO_DEIXA_MENOR_SEM_RESPONSAVEL`): cancele
+          antes o menor, ou cancele a reserva inteira.
+        - Cancelar o último passageiro ativo cancela a reserva (estado CANCELADA, motivo de
+          reembolso `CANCELAMENTO`).
+        - Recusado enquanto houver pagamento em confirmação (`PAGAMENTO_EM_CONFIRMACAO`).
+        - O localizador não muda (RN36).
+        - Passageiro já CANCELADO: `RESERVA_ESTADO_INVALIDO`.
+
+        Gera o evento `PASSAGEIRO_CANCELADO` (ou `RESERVA_CANCELADA`, se for o último).
+      parameters:
+        - $ref: '#/components/parameters/Localizador'
+        - { name: passageiroId, in: path, required: true, schema: { $ref: '#/components/schemas/PassageiroId' } }
+        - $ref: '#/components/parameters/IdempotencyKey'
+      responses:
+        '200':
+          description: Passageiro cancelado
+          headers: { X-Correlacao-Id: { $ref: '#/components/headers/CorrelacaoId' } }
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [reserva]
+                properties:
+                  reserva: { $ref: '#/components/schemas/Reserva' }
+                  reembolso: { $ref: '#/components/schemas/Reembolso' }
+        default: { $ref: '#/components/responses/Erro' }
+
+  /reservas/{localizador}/reembolsos:
+    get:
+      tags: [Consumo]
+      operationId: consultarReembolsos
+      summary: Consultar reembolsos da reserva (RF16)
+      parameters: [{ $ref: '#/components/parameters/Localizador' }]
+      responses:
+        '200':
+          description: Reembolsos
+          headers: { X-Correlacao-Id: { $ref: '#/components/headers/CorrelacaoId' } }
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [reembolsos]
+                properties:
+                  reembolsos: { type: array, items: { $ref: '#/components/schemas/Reembolso' } }
+        default: { $ref: '#/components/responses/Erro' }
+
+  /reservas/{localizador}/reembolsos/{reembolsoId}/nova-tentativa:
+    post:
+      tags: [Consumo]
+      operationId: tentarReembolsoNovamente
+      summary: Tentar novamente um reembolso recusado (RF16)
+      description: |
+        Leva o reembolso de RECUSADO para PENDENTE. O prazo `concluirAte` não reinicia: se já
+        passou, o reembolso é concluído na próxima execução do agendador (RN32).
+      parameters:
+        - $ref: '#/components/parameters/Localizador'
+        - { name: reembolsoId, in: path, required: true, schema: { type: string } }
+        - $ref: '#/components/parameters/IdempotencyKey'
+      responses:
+        '200':
+          description: Reembolso pendente
+          headers: { X-Correlacao-Id: { $ref: '#/components/headers/CorrelacaoId' } }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Reembolso' }
+        default: { $ref: '#/components/responses/Erro' }
+
+  /eventos:
+    get:
+      tags: [Consumo]
+      operationId: consultarEventos
+      summary: Consultar eventos do consumidor (RF18)
+      description: Alternativa ao webhook. Eventos em ordem de ocorrência.
+      parameters:
+        - { name: localizador, in: query, schema: { $ref: '#/components/schemas/LocalizadorValor' } }
+        - { name: desde, in: query, schema: { type: string, format: date-time } }
+        - $ref: '#/components/parameters/Limite'
+        - $ref: '#/components/parameters/Cursor'
+      responses:
+        '200':
+          description: Eventos
+          headers: { X-Correlacao-Id: { $ref: '#/components/headers/CorrelacaoId' } }
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/Pagina'
+                  - type: object
+                    properties:
+                      itens: { type: array, items: { $ref: '#/components/schemas/Evento' } }
+        default: { $ref: '#/components/responses/Erro' }
+
+  # ───────────────────────────── Ambiente ─────────────────────────────
+  /ambiente/ofertas:
+    post:
+      tags: [Ambiente]
+      operationId: criarOferta
+      summary: Criar oferta (RF19)
+      description: |
+        Cria uma oferta com voos, família tarifária e preço definidos. A oferta passa a
+        aparecer nas buscas compatíveis e pode ser reservada normalmente.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [voos, familiaTarifaria, cabine, preco, validadeMinutos]
+              properties:
+                voos: { type: array, minItems: 1, items: { $ref: '#/components/schemas/VooId' } }
+                familiaTarifaria: { type: string }
+                cabine: { $ref: '#/components/schemas/Cabine' }
+                preco: { $ref: '#/components/schemas/Preco' }
+                validadeMinutos: { type: integer, minimum: 1 }
+      responses:
+        '201':
+          description: Oferta criada
+          headers: { X-Correlacao-Id: { $ref: '#/components/headers/CorrelacaoId' } }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Oferta' }
+        default: { $ref: '#/components/responses/Erro' }
+
+  /ambiente/reservas:
+    get:
+      tags: [Ambiente]
+      operationId: listarReservas
+      summary: Listar reservas (RF20)
+      parameters:
+        - { name: consumidorId, in: query, schema: { type: string } }
+        - { name: estado, in: query, schema: { $ref: '#/components/schemas/EstadoReserva' } }
+        - $ref: '#/components/parameters/Limite'
+        - $ref: '#/components/parameters/Cursor'
+      responses:
+        '200':
+          description: Reservas de todos os consumidores
+          headers: { X-Correlacao-Id: { $ref: '#/components/headers/CorrelacaoId' } }
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/Pagina'
+                  - type: object
+                    properties:
+                      itens: { type: array, items: { $ref: '#/components/schemas/Reserva' } }
+        default: { $ref: '#/components/responses/Erro' }
+
+  /ambiente/reservas/{localizador}:
+    parameters: [{ $ref: '#/components/parameters/Localizador' }]
+    get:
+      tags: [Ambiente]
+      operationId: consultarReservaAmbiente
+      summary: Consultar qualquer reserva (RF20)
+      responses:
+        '200':
+          description: Reserva
+          headers: { X-Correlacao-Id: { $ref: '#/components/headers/CorrelacaoId' } }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Reserva' }
+        default: { $ref: '#/components/responses/Erro' }
+    patch:
+      tags: [Ambiente]
+      operationId: alterarReservaAmbiente
+      summary: Alterar prazos da reserva (RF20, RNF18)
+      description: Permite antecipar ou adiar prazos, para preparar cenários de teste.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              minProperties: 1
+              properties:
+                prazoPagamento: { type: string, format: date-time }
+                prazoEmissao: { type: string, format: date-time }
+      responses:
+        '200':
+          description: Reserva alterada
+          headers: { X-Correlacao-Id: { $ref: '#/components/headers/CorrelacaoId' } }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Reserva' }
+        default: { $ref: '#/components/responses/Erro' }
+    delete:
+      tags: [Ambiente]
+      operationId: excluirReserva
+      summary: Excluir reserva (RF20)
+      description: Apaga a reserva e libera seus assentos, sem gerar eventos.
+      responses:
+        '204': { description: Reserva excluída }
+        default: { $ref: '#/components/responses/Erro' }
+
+  /ambiente/pagamentos:
+    get:
+      tags: [Ambiente]
+      operationId: listarPagamentos
+      summary: Listar pagamentos (RF21)
+      parameters:
+        - { name: situacao, in: query, schema: { $ref: '#/components/schemas/SituacaoPagamento' } }
+        - { name: localizador, in: query, schema: { $ref: '#/components/schemas/LocalizadorValor' } }
+        - $ref: '#/components/parameters/Limite'
+        - $ref: '#/components/parameters/Cursor'
+      responses:
+        '200':
+          description: Pagamentos
+          headers: { X-Correlacao-Id: { $ref: '#/components/headers/CorrelacaoId' } }
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/Pagina'
+                  - type: object
+                    properties:
+                      itens: { type: array, items: { $ref: '#/components/schemas/Pagamento' } }
+        default: { $ref: '#/components/responses/Erro' }
+
+  /ambiente/pagamentos/{pagamentoId}/confirmacao:
+    post:
+      tags: [Ambiente]
+      operationId: confirmarPagamento
+      summary: Confirmar pagamento em confirmação (RF21)
+      parameters: [{ name: pagamentoId, in: path, required: true, schema: { type: string } }]
+      responses:
+        '200':
+          description: Pagamento confirmado
+          headers: { X-Correlacao-Id: { $ref: '#/components/headers/CorrelacaoId' } }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Pagamento' }
+        default: { $ref: '#/components/responses/Erro' }
+
+  /ambiente/pagamentos/{pagamentoId}/recusa:
+    post:
+      tags: [Ambiente]
+      operationId: recusarPagamento
+      summary: Recusar pagamento em confirmação (RF21)
+      parameters: [{ name: pagamentoId, in: path, required: true, schema: { type: string } }]
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                motivo: { type: string, examples: ['SALDO_INSUFICIENTE'] }
+      responses:
+        '200':
+          description: Pagamento recusado
+          headers: { X-Correlacao-Id: { $ref: '#/components/headers/CorrelacaoId' } }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Pagamento' }
+        default: { $ref: '#/components/responses/Erro' }
+
+  /ambiente/reembolsos/{reembolsoId}/conclusao:
+    post:
+      tags: [Ambiente]
+      operationId: concluirReembolso
+      summary: Concluir reembolso pendente (RF21)
+      description: |
+        Conclui o reembolso antes do vencimento de `concluirAte`. Sem ação do ambiente, o
+        reembolso PENDENTE é concluído automaticamente no vencimento, salvo cenário
+        `REEMBOLSO_RECUSADO` (RN32).
+      parameters: [{ name: reembolsoId, in: path, required: true, schema: { type: string } }]
+      responses:
+        '200':
+          description: Reembolso concluído
+          headers: { X-Correlacao-Id: { $ref: '#/components/headers/CorrelacaoId' } }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Reembolso' }
+        default: { $ref: '#/components/responses/Erro' }
+
+  /ambiente/reembolsos/{reembolsoId}/recusa:
+    post:
+      tags: [Ambiente]
+      operationId: recusarReembolso
+      summary: Recusar reembolso pendente (RF21)
+      parameters: [{ name: reembolsoId, in: path, required: true, schema: { type: string } }]
+      responses:
+        '200':
+          description: Reembolso recusado
+          headers: { X-Correlacao-Id: { $ref: '#/components/headers/CorrelacaoId' } }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Reembolso' }
+        default: { $ref: '#/components/responses/Erro' }
+
+  /ambiente/voos:
+    get:
+      tags: [Ambiente]
+      operationId: listarVoos
+      summary: Listar voos de uma rota e data (RF22)
+      description: Inclui voos gerados e voos criados ou alterados pelo ambiente.
+      parameters:
+        - { name: rotaId, in: query, required: true, schema: { $ref: '#/components/schemas/RotaId' } }
+        - { name: data, in: query, required: true, schema: { type: string, format: date } }
+      responses:
+        '200':
+          description: Voos
+          headers: { X-Correlacao-Id: { $ref: '#/components/headers/CorrelacaoId' } }
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [voos]
+                properties:
+                  voos: { type: array, items: { $ref: '#/components/schemas/Voo' } }
+        default: { $ref: '#/components/responses/Erro' }
+    post:
+      tags: [Ambiente]
+      operationId: criarVoo
+      summary: Criar voo (RF22)
+      description: |
+        O voo é sempre vendido pela XX (`companhiaMarketing`, `numero` XX, RN37). Sem
+        `companhiaOperadora`, a operadora é a XX. A operadora deve ser a XX ou uma parceira do
+        cadastro de companhias (RF33), em qualquer rota.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/DadosVoo' }
+      responses:
+        '201':
+          description: Voo criado
+          headers: { X-Correlacao-Id: { $ref: '#/components/headers/CorrelacaoId' } }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Voo' }
+        default: { $ref: '#/components/responses/Erro' }
+
+  /ambiente/voos/{vooId}:
+    parameters: [{ name: vooId, in: path, required: true, schema: { $ref: '#/components/schemas/VooId' } }]
+    get:
+      tags: [Ambiente]
+      operationId: consultarVoo
+      summary: Consultar voo (RF22)
+      responses:
+        '200':
+          description: Voo
+          headers: { X-Correlacao-Id: { $ref: '#/components/headers/CorrelacaoId' } }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Voo' }
+        default: { $ref: '#/components/responses/Erro' }
+    patch:
+      tags: [Ambiente]
+      operationId: alterarVooAmbiente
+      summary: Alterar rota, horário, equipamento ou companhia operadora do voo (RF22, RF23, RF24, RF25)
+      description: |
+        Alterar um voo gerado cria um registro persistido que tem precedência sobre a geração.
+        A companhia operadora deve ser a XX ou uma parceira cadastrada (RF33). Voo operado por
+        parceira segue as mesmas regras (RN39).
+        O localizador das reservas afetadas não muda (RN36).
+        Em cada reserva com o voo, o trecho guarda o voo contratado em `vooAnterior`, recebe
+        `avisadoEm` (hora simulada) e `motivoAlteracao`, e o consumidor recebe o evento
+        `TRECHO_ALTERADO`. Pelos limites fixos da RN21 (não configuráveis):
+        - Com direito a reacomodação sem custo ou reembolso integral (`direitoReacomodacao`
+          verdadeiro, trecho vai a ALTERADO): mudança de origem ou destino (`MUDANCA_ROTA`);
+          variação de horário maior que 30min em voo doméstico ou 1h em internacional, ou
+          alteração avisada com menos de 72h da partida original (`MUDANCA_HORARIO`).
+        - Sem direito: o trecho continua CONFIRMADO com o voo atualizado, e o consumidor só é
+          notificado.
+        Atraso (`ATRASO`, cenário `VOO_ATRASADO`) só dá direito acima de 4h em relação ao horário
+        contratado. Se o novo equipamento não comportar os assentos marcados, os passageiros
+        afetados perdem o assento e são remarcados na emissão.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              minProperties: 1
+              properties:
+                rotaId: { $ref: '#/components/schemas/RotaId' }
+                partida: { type: string, format: date-time }
+                chegada: { type: string, format: date-time }
+                equipamento: { type: string }
+                companhiaOperadora:
+                  $ref: '#/components/schemas/CodigoCompanhia'
+                  description: Companhia que opera o voo, XX ou parceira cadastrada (RN38)
+                numeroOperador:
+                  $ref: '#/components/schemas/NumeroVoo'
+                  description: Número do voo na companhia operadora
+      responses:
+        '200':
+          description: Voo alterado
+          headers: { X-Correlacao-Id: { $ref: '#/components/headers/CorrelacaoId' } }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Voo' }
+        default: { $ref: '#/components/responses/Erro' }
+    delete:
+      tags: [Ambiente]
+      operationId: desfazerAlteracoesVoo
+      summary: Desfazer alterações do ambiente no voo (RF22)
+      description: |
+        Volta o voo à forma gerada, ou o apaga se foi criado pelo ambiente.
+        Recusado se houver reservas com o voo (use o cancelamento).
+      responses:
+        '204': { description: Alterações desfeitas }
+        default: { $ref: '#/components/responses/Erro' }
+
+  /ambiente/voos/{vooId}/cancelamento:
+    post:
+      tags: [Ambiente]
+      operationId: cancelarVoo
+      summary: Cancelar voo (RF22)
+      description: |
+        Leva os trechos das reservas com o voo a CANCELADO, com `motivoAlteracao` `CANCELAMENTO`,
+        `direitoReacomodacao` verdadeiro, `vooAnterior` e `avisadoEm`, e envia `TRECHO_CANCELADO`.
+        O cancelamento sempre dá direito a reacomodação sem custo ou reembolso integral,
+        independentemente do prazo da RN20 (RN21).
+      parameters: [{ name: vooId, in: path, required: true, schema: { $ref: '#/components/schemas/VooId' } }]
+      responses:
+        '200':
+          description: Voo cancelado
+          headers: { X-Correlacao-Id: { $ref: '#/components/headers/CorrelacaoId' } }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Voo' }
+        default: { $ref: '#/components/responses/Erro' }
+
+  /ambiente/rotas:
+    get:
+      tags: [Ambiente]
+      operationId: listarRotasAmbiente
+      summary: Listar rotas (RF23)
+      parameters:
+        - $ref: '#/components/parameters/Limite'
+        - $ref: '#/components/parameters/Cursor'
+      responses:
+        '200':
+          description: Rotas
+          headers: { X-Correlacao-Id: { $ref: '#/components/headers/CorrelacaoId' } }
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/Pagina'
+                  - type: object
+                    properties:
+                      itens: { type: array, items: { $ref: '#/components/schemas/Rota' } }
+        default: { $ref: '#/components/responses/Erro' }
+    post:
+      tags: [Ambiente]
+      operationId: criarRota
+      summary: Criar rota (RF23)
+      description: |
+        `paisOrigem` e `paisDestino` são obrigatórios e devem existir na configuração de países
+        (RF32). A rota é internacional quando os países são diferentes.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/Rota' }
+      responses:
+        '201':
+          description: Rota criada
+          headers: { X-Correlacao-Id: { $ref: '#/components/headers/CorrelacaoId' } }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Rota' }
+        default: { $ref: '#/components/responses/Erro' }
+
+  /ambiente/rotas/{rotaId}:
+    parameters: [{ name: rotaId, in: path, required: true, schema: { $ref: '#/components/schemas/RotaId' } }]
+    put:
+      tags: [Ambiente]
+      operationId: atualizarRota
+      summary: Atualizar rota (RF23)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/Rota' }
+      responses:
+        '200':
+          description: Rota atualizada
+          headers: { X-Correlacao-Id: { $ref: '#/components/headers/CorrelacaoId' } }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Rota' }
+        default: { $ref: '#/components/responses/Erro' }
+    delete:
+      tags: [Ambiente]
+      operationId: excluirRota
+      summary: Excluir rota (RF23)
+      description: Reservas existentes não são afetadas, pois guardam cópia dos voos (RNF06).
+      responses:
+        '204': { description: Rota excluída }
+        default: { $ref: '#/components/responses/Erro' }
+
+  /ambiente/paises:
+    get:
+      tags: [Ambiente]
+      operationId: listarPaises
+      summary: Listar países e suas regras de entrada (RF32)
+      description: Inclui os países dos dados iniciais e os criados ou alterados pelo ambiente.
+      responses:
+        '200':
+          description: Países
+          headers: { X-Correlacao-Id: { $ref: '#/components/headers/CorrelacaoId' } }
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [paises]
+                properties:
+                  paises: { type: array, items: { $ref: '#/components/schemas/Pais' } }
+        default: { $ref: '#/components/responses/Erro' }
+    post:
+      tags: [Ambiente]
+      operationId: criarPais
+      summary: Criar país (RF32)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/Pais' }
+      responses:
+        '201':
+          description: País criado
+          headers: { X-Correlacao-Id: { $ref: '#/components/headers/CorrelacaoId' } }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Pais' }
+        default: { $ref: '#/components/responses/Erro' }
+
+  /ambiente/paises/{codigo}:
+    parameters: [{ name: codigo, in: path, required: true, schema: { $ref: '#/components/schemas/CodigoPais' } }]
+    put:
+      tags: [Ambiente]
+      operationId: atualizarPais
+      summary: Atualizar regras de entrada do país (RF32)
+      description: |
+        Vale para as próximas validações de documento e gênero (RN07, RN08, RN29).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/Pais' }
+      responses:
+        '200':
+          description: País atualizado
+          headers: { X-Correlacao-Id: { $ref: '#/components/headers/CorrelacaoId' } }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Pais' }
+        default: { $ref: '#/components/responses/Erro' }
+    delete:
+      tags: [Ambiente]
+      operationId: excluirPais
+      summary: Excluir país (RF32)
+      description: Recusado com `RECURSO_EM_USO` se alguma rota usa o país.
+      responses:
+        '204': { description: País excluído }
+        default: { $ref: '#/components/responses/Erro' }
+
+  /ambiente/companhias:
+    get:
+      tags: [Ambiente]
+      operationId: listarCompanhias
+      summary: Listar companhias (RF33)
+      description: |
+        Inclui a companhia principal `XX` e as parceiras dos dados iniciais (`LU`, `KK`, `YY`) e
+        as criadas ou alteradas pelo ambiente.
+      responses:
+        '200':
+          description: Companhias
+          headers: { X-Correlacao-Id: { $ref: '#/components/headers/CorrelacaoId' } }
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [companhias]
+                properties:
+                  companhias: { type: array, items: { $ref: '#/components/schemas/Companhia' } }
+        default: { $ref: '#/components/responses/Erro' }
+    post:
+      tags: [Ambiente]
+      operationId: criarCompanhia
+      summary: Criar companhia parceira (RF33)
+      description: |
+        Cria uma parceira (`principal` é sempre falso), com código IATA e nome. A parceira pode
+        operar voos de qualquer rota.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/Companhia' }
+      responses:
+        '201':
+          description: Companhia criada
+          headers: { X-Correlacao-Id: { $ref: '#/components/headers/CorrelacaoId' } }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Companhia' }
+        default: { $ref: '#/components/responses/Erro' }
+
+  /ambiente/companhias/{codigo}:
+    parameters: [{ name: codigo, in: path, required: true, schema: { $ref: '#/components/schemas/CodigoCompanhia' } }]
+    put:
+      tags: [Ambiente]
+      operationId: atualizarCompanhia
+      summary: Atualizar companhia (RF33)
+      description: |
+        Atualiza o nome. Reservas existentes não mudam, pois guardam cópia dos voos (RNF06).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/Companhia' }
+      responses:
+        '200':
+          description: Companhia atualizada
+          headers: { X-Correlacao-Id: { $ref: '#/components/headers/CorrelacaoId' } }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Companhia' }
+        default: { $ref: '#/components/responses/Erro' }
+    delete:
+      tags: [Ambiente]
+      operationId: excluirCompanhia
+      summary: Excluir companhia parceira (RF33)
+      description: |
+        A companhia principal `XX` não pode ser excluída (`COMPANHIA_PRINCIPAL_NAO_EXCLUIVEL`).
+        Parceira que opera voo configurado pelo ambiente é recusada com `RECURSO_EM_USO`.
+        Reservas existentes não são afetadas, pois guardam cópia dos voos (RNF06).
+      responses:
+        '204': { description: Companhia excluída }
+        default: { $ref: '#/components/responses/Erro' }
+
+  /ambiente/equipamentos:
+    get:
+      tags: [Ambiente]
+      operationId: listarEquipamentos
+      summary: Listar equipamentos (RF25)
+      responses:
+        '200':
+          description: Equipamentos
+          headers: { X-Correlacao-Id: { $ref: '#/components/headers/CorrelacaoId' } }
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [equipamentos]
+                properties:
+                  equipamentos: { type: array, items: { $ref: '#/components/schemas/Equipamento' } }
+        default: { $ref: '#/components/responses/Erro' }
+    post:
+      tags: [Ambiente]
+      operationId: criarEquipamento
+      summary: Criar equipamento (RF25)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/Equipamento' }
+      responses:
+        '201':
+          description: Equipamento criado
+          headers: { X-Correlacao-Id: { $ref: '#/components/headers/CorrelacaoId' } }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Equipamento' }
+        default: { $ref: '#/components/responses/Erro' }
+
+  /ambiente/equipamentos/{codigo}:
+    parameters: [{ name: codigo, in: path, required: true, schema: { type: string } }]
+    put:
+      tags: [Ambiente]
+      operationId: atualizarEquipamento
+      summary: Atualizar equipamento (RF25)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/Equipamento' }
+      responses:
+        '200':
+          description: Equipamento atualizado
+          headers: { X-Correlacao-Id: { $ref: '#/components/headers/CorrelacaoId' } }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Equipamento' }
+        default: { $ref: '#/components/responses/Erro' }
+    delete:
+      tags: [Ambiente]
+      operationId: excluirEquipamento
+      summary: Excluir equipamento (RF25)
+      responses:
+        '204': { description: Equipamento excluído }
+        default: { $ref: '#/components/responses/Erro' }
+
+  /ambiente/familias-tarifarias:
+    get:
+      tags: [Ambiente]
+      operationId: listarFamiliasTarifarias
+      summary: Listar famílias tarifárias (RF27)
+      responses:
+        '200':
+          description: Famílias tarifárias
+          headers: { X-Correlacao-Id: { $ref: '#/components/headers/CorrelacaoId' } }
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [familias]
+                properties:
+                  familias: { type: array, items: { $ref: '#/components/schemas/FamiliaTarifaria' } }
+        default: { $ref: '#/components/responses/Erro' }
+    post:
+      tags: [Ambiente]
+      operationId: criarFamiliaTarifaria
+      summary: Criar família tarifária (RF27)
+      description: |
+        Recusada com `FAMILIA_TARIFARIA_INVALIDA` se a bagagem de mão for menor que 1 volume
+        de 10 kg (RN12), e com `CATALOGO_SEM_OPCAO_REEMBOLSAVEL` se a cabine ficar sem família
+        reembolsável com multa fixa zero e percentual retido de no máximo 5% (RN33).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/FamiliaTarifaria' }
+      responses:
+        '201':
+          description: Família criada
+          headers: { X-Correlacao-Id: { $ref: '#/components/headers/CorrelacaoId' } }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/FamiliaTarifaria' }
+        default: { $ref: '#/components/responses/Erro' }
+
+  /ambiente/familias-tarifarias/{codigo}:
+    parameters: [{ name: codigo, in: path, required: true, schema: { type: string } }]
+    put:
+      tags: [Ambiente]
+      operationId: atualizarFamiliaTarifaria
+      summary: Atualizar família tarifária (RF27)
+      description: |
+        Não afeta reservas existentes, que guardam cópia da família. Mesmas validações da
+        criação (RN12, RN33), sobre as cabines afetadas.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/FamiliaTarifaria' }
+      responses:
+        '200':
+          description: Família atualizada
+          headers: { X-Correlacao-Id: { $ref: '#/components/headers/CorrelacaoId' } }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/FamiliaTarifaria' }
+        default: { $ref: '#/components/responses/Erro' }
+    delete:
+      tags: [Ambiente]
+      operationId: excluirFamiliaTarifaria
+      summary: Excluir família tarifária (RF27)
+      description: |
+        Recusada com `CATALOGO_SEM_OPCAO_REEMBOLSAVEL` se a cabine ficar sem família
+        reembolsável com multa fixa zero e percentual retido de no máximo 5% (RN33).
+      responses:
+        '204': { description: Família excluída }
+        default: { $ref: '#/components/responses/Erro' }
+
+  /ambiente/tarifas:
+    get:
+      tags: [Ambiente]
+      operationId: listarTarifas
+      summary: Listar tarifas (RF27)
+      parameters:
+        - { name: rotaId, in: query, schema: { $ref: '#/components/schemas/RotaId' } }
+      responses:
+        '200':
+          description: Tarifas
+          headers: { X-Correlacao-Id: { $ref: '#/components/headers/CorrelacaoId' } }
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [tarifas]
+                properties:
+                  tarifas: { type: array, items: { $ref: '#/components/schemas/Tarifa' } }
+        default: { $ref: '#/components/responses/Erro' }
+    post:
+      tags: [Ambiente]
+      operationId: criarTarifa
+      summary: Criar tarifa (RF27)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/Tarifa' }
+      responses:
+        '201':
+          description: Tarifa criada
+          headers: { X-Correlacao-Id: { $ref: '#/components/headers/CorrelacaoId' } }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Tarifa' }
+        default: { $ref: '#/components/responses/Erro' }
+
+  /ambiente/tarifas/{tarifaId}:
+    parameters: [{ name: tarifaId, in: path, required: true, schema: { type: string } }]
+    put:
+      tags: [Ambiente]
+      operationId: atualizarTarifa
+      summary: Atualizar tarifa (RF27)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/Tarifa' }
+      responses:
+        '200':
+          description: Tarifa atualizada
+          headers: { X-Correlacao-Id: { $ref: '#/components/headers/CorrelacaoId' } }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Tarifa' }
+        default: { $ref: '#/components/responses/Erro' }
+    delete:
+      tags: [Ambiente]
+      operationId: excluirTarifa
+      summary: Excluir tarifa (RF27)
+      responses:
+        '204': { description: Tarifa excluída }
+        default: { $ref: '#/components/responses/Erro' }
+
+  /ambiente/taxas:
+    get:
+      tags: [Ambiente]
+      operationId: listarTaxas
+      summary: Listar taxas (RF27)
+      responses:
+        '200':
+          description: Taxas
+          headers: { X-Correlacao-Id: { $ref: '#/components/headers/CorrelacaoId' } }
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [taxas]
+                properties:
+                  taxas: { type: array, items: { $ref: '#/components/schemas/Taxa' } }
+        default: { $ref: '#/components/responses/Erro' }
+    post:
+      tags: [Ambiente]
+      operationId: criarTaxa
+      summary: Criar taxa (RF27)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/Taxa' }
+      responses:
+        '201':
+          description: Taxa criada
+          headers: { X-Correlacao-Id: { $ref: '#/components/headers/CorrelacaoId' } }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Taxa' }
+        default: { $ref: '#/components/responses/Erro' }
+
+  /ambiente/taxas/{codigo}:
+    parameters: [{ name: codigo, in: path, required: true, schema: { type: string } }]
+    put:
+      tags: [Ambiente]
+      operationId: atualizarTaxa
+      summary: Atualizar taxa (RF27)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/Taxa' }
+      responses:
+        '200':
+          description: Taxa atualizada
+          headers: { X-Correlacao-Id: { $ref: '#/components/headers/CorrelacaoId' } }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Taxa' }
+        default: { $ref: '#/components/responses/Erro' }
+    delete:
+      tags: [Ambiente]
+      operationId: excluirTaxa
+      summary: Excluir taxa (RF27)
+      responses:
+        '204': { description: Taxa excluída }
+        default: { $ref: '#/components/responses/Erro' }
+
+  /ambiente/servicos-auxiliares:
+    get:
+      tags: [Ambiente]
+      operationId: listarServicosAuxiliares
+      summary: Listar serviços auxiliares (RF28)
+      responses:
+        '200':
+          description: Serviços auxiliares
+          headers: { X-Correlacao-Id: { $ref: '#/components/headers/CorrelacaoId' } }
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [servicos]
+                properties:
+                  servicos: { type: array, items: { $ref: '#/components/schemas/ServicoAuxiliar' } }
+        default: { $ref: '#/components/responses/Erro' }
+    post:
+      tags: [Ambiente]
+      operationId: criarServicoAuxiliar
+      summary: Criar serviço auxiliar (RF28)
+      description: Serviço `ASSISTENCIA_ESPECIAL` com preço diferente de zero é recusado com `SERVICO_AUXILIAR_INVALIDO` (RN31).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ServicoAuxiliar' }
+      responses:
+        '201':
+          description: Serviço criado
+          headers: { X-Correlacao-Id: { $ref: '#/components/headers/CorrelacaoId' } }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ServicoAuxiliar' }
+        default: { $ref: '#/components/responses/Erro' }
+
+  /ambiente/servicos-auxiliares/{codigo}:
+    parameters: [{ name: codigo, in: path, required: true, schema: { type: string } }]
+    put:
+      tags: [Ambiente]
+      operationId: atualizarServicoAuxiliar
+      summary: Atualizar serviço auxiliar (RF28)
+      description: Serviço `ASSISTENCIA_ESPECIAL` com preço diferente de zero é recusado com `SERVICO_AUXILIAR_INVALIDO` (RN31).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ServicoAuxiliar' }
+      responses:
+        '200':
+          description: Serviço atualizado
+          headers: { X-Correlacao-Id: { $ref: '#/components/headers/CorrelacaoId' } }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ServicoAuxiliar' }
+        default: { $ref: '#/components/responses/Erro' }
+    delete:
+      tags: [Ambiente]
+      operationId: excluirServicoAuxiliar
+      summary: Excluir serviço auxiliar (RF28)
+      responses:
+        '204': { description: Serviço excluído }
+        default: { $ref: '#/components/responses/Erro' }
+
+  /ambiente/consumidores:
+    get:
+      tags: [Ambiente]
+      operationId: listarConsumidores
+      summary: Listar consumidores (RF26)
+      responses:
+        '200':
+          description: Consumidores (sem as chaves)
+          headers: { X-Correlacao-Id: { $ref: '#/components/headers/CorrelacaoId' } }
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [consumidores]
+                properties:
+                  consumidores: { type: array, items: { $ref: '#/components/schemas/Consumidor' } }
+        default: { $ref: '#/components/responses/Erro' }
+    post:
+      tags: [Ambiente]
+      operationId: criarConsumidor
+      summary: Criar consumidor e sua chave (RF26)
+      description: |
+        A chave e o segredo do webhook só são exibidos nesta resposta. Sem `pais`, o
+        país de venda é `BR` (RN34).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/Consumidor' }
+      responses:
+        '201':
+          description: Consumidor criado
+          headers: { X-Correlacao-Id: { $ref: '#/components/headers/CorrelacaoId' } }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ConsumidorComChave' }
+        default: { $ref: '#/components/responses/Erro' }
+
+  /ambiente/consumidores/{consumidorId}:
+    parameters: [{ name: consumidorId, in: path, required: true, schema: { type: string } }]
+    put:
+      tags: [Ambiente]
+      operationId: atualizarConsumidor
+      summary: Atualizar nome, país de venda e webhook do consumidor (RF26)
+      description: |
+        A mudança de `pais` vale para as próximas buscas (RN34). Ofertas e reservas já
+        existentes mantêm sua moeda.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/Consumidor' }
+      responses:
+        '200':
+          description: Consumidor atualizado
+          headers: { X-Correlacao-Id: { $ref: '#/components/headers/CorrelacaoId' } }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Consumidor' }
+        default: { $ref: '#/components/responses/Erro' }
+    delete:
+      tags: [Ambiente]
+      operationId: revogarConsumidor
+      summary: Revogar consumidor (RF26)
+      description: A chave deixa de funcionar imediatamente. As reservas são mantidas.
+      responses:
+        '204': { description: Consumidor revogado }
+        default: { $ref: '#/components/responses/Erro' }
+
+  /ambiente/consumidores/{consumidorId}/nova-chave:
+    post:
+      tags: [Ambiente]
+      operationId: renovarChave
+      summary: Gerar nova chave para o consumidor (RF26)
+      description: A chave anterior é revogada.
+      parameters: [{ name: consumidorId, in: path, required: true, schema: { type: string } }]
+      responses:
+        '200':
+          description: Nova chave
+          headers: { X-Correlacao-Id: { $ref: '#/components/headers/CorrelacaoId' } }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ConsumidorComChave' }
+        default: { $ref: '#/components/responses/Erro' }
+
+  /ambiente/cenarios:
+    get:
+      tags: [Ambiente]
+      operationId: listarCenarios
+      summary: Listar cenários de simulação (RF29)
+      responses:
+        '200':
+          description: Cenários
+          headers: { X-Correlacao-Id: { $ref: '#/components/headers/CorrelacaoId' } }
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [cenarios]
+                properties:
+                  cenarios: { type: array, items: { $ref: '#/components/schemas/Cenario' } }
+        default: { $ref: '#/components/responses/Erro' }
+    post:
+      tags: [Ambiente]
+      operationId: criarCenario
+      summary: Criar cenário de simulação (RF29)
+      description: |
+        Cenários de voo (`VOO_ATRASADO`, `VOO_CANCELADO`) são aplicados como alteração de voo
+        do ambiente e seguem a RN21. `REEMBOLSO_RECUSADO` recusa a conclusão automática de
+        reembolsos no vencimento de `concluirAte` (RN32).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/Cenario' }
+      responses:
+        '201':
+          description: Cenário criado
+          headers: { X-Correlacao-Id: { $ref: '#/components/headers/CorrelacaoId' } }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Cenario' }
+        default: { $ref: '#/components/responses/Erro' }
+
+  /ambiente/cenarios/{cenarioId}:
+    parameters: [{ name: cenarioId, in: path, required: true, schema: { type: string } }]
+    delete:
+      tags: [Ambiente]
+      operationId: excluirCenario
+      summary: Excluir cenário de simulação (RF29)
+      responses:
+        '204': { description: Cenário excluído }
+        default: { $ref: '#/components/responses/Erro' }
+
+  /ambiente/relogio:
+    get:
+      tags: [Ambiente]
+      operationId: consultarRelogio
+      summary: Consultar o relógio do sistema (RF30)
+      responses:
+        '200':
+          description: Relógio
+          headers: { X-Correlacao-Id: { $ref: '#/components/headers/CorrelacaoId' } }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Relogio' }
+        default: { $ref: '#/components/responses/Erro' }
+
+  /ambiente/relogio/avanco:
+    post:
+      tags: [Ambiente]
+      operationId: avancarRelogio
+      summary: Avançar o relógio do sistema (RF30)
+      description: |
+        Avança o relógio e processa, em ordem cronológica e antes de responder, todos os
+        prazos vencidos no intervalo (confirmação de pagamento, cancelamento, emissão
+        automática, conclusão automática de reembolso, expurgo). O relógio não volta; para isso, use a restauração.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              oneOf:
+                - required: [duracao]
+                - required: [ate]
+              properties:
+                duracao:
+                  type: string
+                  description: Duração ISO 8601
+                  examples: [PT2H, P1D]
+                ate:
+                  type: string
+                  format: date-time
+      responses:
+        '200':
+          description: Relógio avançado
+          headers: { X-Correlacao-Id: { $ref: '#/components/headers/CorrelacaoId' } }
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/Relogio'
+                  - type: object
+                    properties:
+                      prazosProcessados: { type: integer }
+        default: { $ref: '#/components/responses/Erro' }
+
+  /ambiente/restauracao:
+    post:
+      tags: [Ambiente]
+      operationId: restaurarAmbiente
+      summary: Restaurar o ambiente ao estado inicial (RF31)
+      description: |
+        Apaga reservas, eventos, alterações de catálogo, de países e de companhias e cenários,
+        e zera o relógio. O catálogo, os países e as companhias voltam aos dados iniciais.
+        Consumidores e chaves são mantidos.
+      responses:
+        '204': { description: Ambiente restaurado }
+        default: { $ref: '#/components/responses/Erro' }
+
+# ───────────────────────────── Webhooks ─────────────────────────────
+webhooks:
+  evento:
+    post:
+      tags: [Consumo]
+      operationId: receberEvento
+      summary: Evento enviado ao webhook do consumidor (RF18)
+      description: |
+        Entrega ao menos uma vez: descarte eventos repetidos pelo `X-Evento-Id`.
+        Respostas diferentes de 2xx são repetidas com espera exponencial por até 24h.
+      security: []
+      parameters:
+        - { name: X-Evento-Id, in: header, required: true, schema: { type: string } }
+        - name: X-Assinatura
+          in: header
+          required: true
+          description: '`sha256=` seguido do HMAC-SHA256 do corpo, em hexadecimal, com o segredo do webhook'
+          schema: { type: string }
+        - { name: X-Correlacao-Id, in: header, required: true, schema: { type: string } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/Evento' }
+      responses:
+        '2XX': { description: Evento recebido }
+
+components:
+  securitySchemes:
+    chave:
+      type: http
+      scheme: bearer
+      description: |
+        Chave de acesso do consumidor. Chaves de consumo acessam apenas `/v1`
+        (exceto `/v1/ambiente`); chaves de ambiente acessam apenas `/v1/ambiente` (RNF02).
+
+  headers:
+    CorrelacaoId:
+      description: Identificador de correlação da requisição (RNF16)
+      schema: { type: string }
+
+  parameters:
+    OfertaId:
+      name: ofertaId
+      in: path
+      required: true
+      description: Identificador opaco e assinado da oferta
+      schema: { type: string }
+    Localizador:
+      name: localizador
+      in: path
+      required: true
+      description: |
+        Localizador da reserva, único e imutável (RN36). Não muda com alteração ou cancelamento
+        de voo pela companhia, reacomodação, troca de voo, correção de nome nem cancelamento de
+        passageiro: a reserva é sempre encontrada por ele. Na API de consumo, a busca é feita
+        dentro do inventário da credencial da chave; reserva de outra credencial responde
+        `RESERVA_NAO_ENCONTRADA` (RN41, RNF02).
+      schema: { $ref: '#/components/schemas/LocalizadorValor' }
+    IdempotencyKey:
+      name: Idempotency-Key
+      in: header
+      required: true
+      description: Chave única por operação, mantida por 24h (RNF10)
+      schema: { type: string, minLength: 8, maxLength: 64 }
+    IfMatch:
+      name: If-Match
+      in: header
+      required: false
+      description: Versão da reserva esperada. Se diferente, responde `RESERVA_CONFLITO_CONCORRENCIA`.
+      schema: { type: string }
+    Limite:
+      name: limite
+      in: query
+      schema: { type: integer, minimum: 1, maximum: 100, default: 20 }
+    Cursor:
+      name: cursor
+      in: query
+      schema: { type: string }
+
+  responses:
+    Erro:
+      description: Erro (RFC 9457)
+      headers: { X-Correlacao-Id: { $ref: '#/components/headers/CorrelacaoId' } }
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/Erro' }
+
+  schemas:
+    # ─────────── Básicos ───────────
+    Aeroporto:
+      type: string
+      pattern: '^[A-Z]{3}$'
+      examples: [GRU]
+    Moeda:
+      type: string
+      pattern: '^[A-Z]{3}$'
+      examples: [BRL]
+    Valor:
+      type: integer
+      description: Valor na menor unidade da moeda (centavos)
+      examples: [45990]
+    LocalizadorValor:
+      type: string
+      description: |
+        Localizador da reserva (PNR), gerado na criação, único e imutável (RN36). Não muda com
+        ajustes de voo (RN21), reacomodação, troca de voo, correção de nome nem cancelamento de
+        passageiro, nem a associação da reserva ao inventário da credencial que a criou (RN41).
+      pattern: '^[A-Z0-9]{6}$'
+      examples: [X7K2PQ]
+    VooId:
+      type: string
+      description: '`{numero}-{data}`'
+      pattern: '^[A-Z0-9]{2}[0-9]{1,4}-[0-9]{4}-[0-9]{2}-[0-9]{2}$'
+      examples: [XX1234-2026-12-20]
+    RotaId:
+      type: string
+      pattern: '^[A-Z]{3}-[A-Z]{3}$'
+      examples: [GRU-LIS]
+    PassageiroId:
+      type: string
+      examples: [P1]
+    CodigoCompanhia:
+      type: string
+      description: Código IATA da companhia, 2 caracteres (RNF04)
+      pattern: '^[A-Z0-9]{2}$'
+      examples: [XX]
+    NumeroVoo:
+      type: string
+      description: Código da companhia seguido de 1 a 4 dígitos
+      pattern: '^[A-Z0-9]{2}[0-9]{1,4}$'
+      examples: [XX1234]
+    CodigoPais:
+      type: string
+      description: ISO 3166-1 alfa-2 (RNF04)
+      pattern: '^[A-Z]{2}$'
+      examples: [BR]
+    Genero:
+      type: string
+      enum: [M, F, X]
+      description: Obrigatório quando algum país da viagem o exige (RN29)
+    Cabine:
+      type: string
+      enum: [ECONOMICA, PREMIUM, EXECUTIVA, PRIMEIRA]
+    TipoPassageiro:
+      type: string
+      enum: [ADT, CHD, INF]
+      description: Adulto, criança e bebê (RN01)
+    EstadoReserva:
+      type: string
+      enum: [PENDENTE, PAGA, EMITIDA, CANCELADA]
+    SituacaoPagamento:
+      type: string
+      enum: [EM_CONFIRMACAO, CONFIRMADO, RECUSADO]
+    Pagina:
+      type: object
+      required: [itens]
+      properties:
+        itens: { type: array }
+        proximoCursor:
+          type: [string, 'null']
+          description: Ausente ou nulo na última página
+
+    # ─────────── Erro ───────────
+    Erro:
+      type: object
+      required: [type, title, status, codigo, acao, correlacaoId]
+      properties:
+        type: { type: string, examples: ['urn:airline-sim:erro:OFERTA_EXPIRADA'] }
+        title: { type: string }
+        status: { type: integer }
+        detail: { type: string }
+        codigo: { $ref: '#/components/schemas/CodigoErro' }
+        acao:
+          type: string
+          description: O que o consumidor deve fazer para se recuperar (RNF11)
+        correlacaoId: { type: string }
+        campos:
+          type: array
+          description: Campos inválidos, em erros de validação
+          items:
+            type: object
+            required: [campo, mensagem]
+            properties:
+              campo: { type: string, examples: ['passageiros[1].documento.validade'] }
+              mensagem: { type: string }
+        oferta:
+          $ref: '#/components/schemas/Oferta'
+          description: Nova oferta, quando o código é OFERTA_PRECO_ALTERADO
+    CodigoErro:
+      type: string
+      description: |
+        Código estável (RNF12). Nunca muda de significado nem é reutilizado.
+        Códigos com HTTP `-` não são respostas de erro: são informativos e aparecem em campos
+        como `SimulacaoReembolso.motivo` e `Reembolso.aviso`.
+
+        | Código | HTTP | Regra | Ação |
+        |---|---|---|---|
+        | AUTENTICACAO_AUSENTE | 401 | RNF01 | Enviar a chave no cabeçalho Authorization |
+        | AUTENTICACAO_INVALIDA | 401 | RNF01 | Verificar a chave ou pedir uma nova |
+        | ACESSO_NEGADO | 403 | RNF02 | Usar a chave do perfil correto (consumo ou ambiente) |
+        | REQUISICAO_INVALIDA | 400 | - | Corrigir os campos listados em `campos` |
+        | IDEMPOTENCIA_CHAVE_AUSENTE | 400 | RNF10 | Enviar o cabeçalho Idempotency-Key |
+        | IDEMPOTENCIA_CONFLITO | 422 | RNF10 | Usar nova chave para uma requisição diferente |
+        | RECURSO_NAO_ENCONTRADO | 404 | - | Verificar o identificador |
+        | ROTA_NAO_ENCONTRADA | 404 | - | Consultar as rotas disponíveis |
+        | OFERTA_INVALIDA | 400 | - | Usar um identificador de oferta devolvido pela busca |
+        | OFERTA_EXPIRADA | 409 | RN10 | Tarifar novamente ou fazer nova busca |
+        | OFERTA_PRECO_ALTERADO | 409 | RN10 | Confirmar a nova oferta devolvida em `oferta` |
+        | OFERTA_FORA_DO_PRAZO | 409 | RN09 | Escolher voo com partida em mais de 3h |
+        | OFERTA_INDISPONIVEL | 409 | - | Fazer nova busca |
+        | PASSAGEIROS_EXCEDIDOS | 422 | RN06 | Dividir em reservas de até 9 passageiros com assento |
+        | BEBE_SEM_ADULTO | 422 | RN04 | Associar cada bebê a um adulto diferente |
+        | CRIANCA_DESACOMPANHADA | 422 | RN05 | Incluir um adulto ou o serviço de Passageiro Desacompanhado |
+        | DOCUMENTO_OBRIGATORIO | 422 | RN07 | Informar o documento de viagem de todos os passageiros |
+        | DOCUMENTO_NAO_ACEITO | 422 | RN07 | Informar passaporte: algum país da viagem não aceita a identidade do país emissor |
+        | DOCUMENTO_VENCIDO | 422 | RN08 | Informar documento válido até o último voo somado à validade mínima do país de destino |
+        | GENERO_OBRIGATORIO | 422 | RN29 | Informar o gênero de todos os passageiros |
+        | MOEDA_NAO_PERMITIDA | 422 | RN34 | Omitir a moeda ou usar BRL, a moeda do país de venda |
+        | ASSENTO_INDISPONIVEL | 409 | RN19 | Escolher outro assento no mapa |
+        | ASSENTO_NAO_PERMITIDO_BEBE | 422 | RN03 | Não marcar assento para bebê |
+        | ASSENTO_SAIDA_EMERGENCIA_RESTRITO | 422 | RN18 | Escolher assento fora da saída de emergência |
+        | SERVICO_INDISPONIVEL | 409 | - | Consultar os serviços disponíveis |
+        | SERVICO_OBRIGATORIO | 422 | RN05 | Manter o serviço ou incluir um adulto |
+        | RESERVA_NAO_ENCONTRADA | 404 | RNF02 | Verificar o localizador e a chave usada |
+        | RESERVA_ESTADO_INVALIDO | 409 | - | Consultar a reserva e verificar o estado |
+        | RESERVA_CONFLITO_CONCORRENCIA | 409 | RNF17 | Consultar a reserva e repetir a operação |
+        | TROCA_DE_TITULAR | 422 | RN27 | Cancelar o passageiro e fazer nova reserva |
+        | CANCELAMENTO_DEIXA_MENOR_SEM_RESPONSAVEL | 422 | RN30 | Cancelar antes o menor ou cancelar a reserva inteira |
+        | PAGAMENTO_EM_CONFIRMACAO | 409 | RN15 | Aguardar a confirmação ou recusa do pagamento |
+        | PAGAMENTO_FORA_DO_PRAZO | 409 | RN14 | Fazer nova reserva |
+        | PAGAMENTO_VALOR_INCORRETO | 422 | - | Pagar exatamente o saldo devido |
+        | PAGAMENTO_CARTAO_NAO_FICTICIO | 422 | RNF03 | Usar um cartão de teste |
+        | PAGAMENTO_NAO_CONFIRMADO | 409 | RN14 | Pagar a reserva e aguardar a confirmação |
+        | EMISSAO_FORA_DO_PRAZO | 409 | RN13 | Fazer nova reserva |
+        | ALTERACAO_NAO_PERMITIDA | 422 | RN12 | Consultar as regras da família tarifária |
+        | ALTERACAO_PENDENTE_EXISTENTE | 409 | - | Pagar ou aguardar a alteração pendente |
+        | REEMBOLSO_INTEGRAL_NAO_PERMITIDO | - | RN20, RN24 | Nenhuma: só as taxas serão reembolsadas; consultar as regras da família tarifária |
+        | REEMBOLSO_ESTADO_INVALIDO | 409 | - | Tentar novamente apenas reembolsos recusados |
+        | RELOGIO_RETROCESSO | 422 | RF30 | Usar a restauração para voltar o relógio |
+        | RECURSO_EM_USO | 409 | - | Remover as dependências antes de excluir |
+        | FAMILIA_TARIFARIA_INVALIDA | 422 | RN12 | Garantir bagagem de mão de ao menos 1 volume de 10 kg (ver `campos`) |
+        | CATALOGO_SEM_OPCAO_REEMBOLSAVEL | 422 | RN33 | Manter na cabine uma família reembolsável com multa fixa zero e percentual retido de até 5% |
+        | SERVICO_AUXILIAR_INVALIDO | 422 | RN31 | Informar preço zero para o serviço de assistência especial |
+        | COMPANHIA_PRINCIPAL_NAO_EXCLUIVEL | 409 | RF33 | Nenhuma: só parceiras podem ser excluídas |
+        | ERRO_INTERNO | 500 | RNF09 | Repetir a operação com a mesma Idempotency-Key e informar o correlacaoId se persistir |
+      enum:
+        - AUTENTICACAO_AUSENTE
+        - AUTENTICACAO_INVALIDA
+        - ACESSO_NEGADO
+        - REQUISICAO_INVALIDA
+        - IDEMPOTENCIA_CHAVE_AUSENTE
+        - IDEMPOTENCIA_CONFLITO
+        - RECURSO_NAO_ENCONTRADO
+        - ROTA_NAO_ENCONTRADA
+        - OFERTA_INVALIDA
+        - OFERTA_EXPIRADA
+        - OFERTA_PRECO_ALTERADO
+        - OFERTA_FORA_DO_PRAZO
+        - OFERTA_INDISPONIVEL
+        - PASSAGEIROS_EXCEDIDOS
+        - BEBE_SEM_ADULTO
+        - CRIANCA_DESACOMPANHADA
+        - DOCUMENTO_OBRIGATORIO
+        - DOCUMENTO_NAO_ACEITO
+        - DOCUMENTO_VENCIDO
+        - GENERO_OBRIGATORIO
+        - MOEDA_NAO_PERMITIDA
+        - ASSENTO_INDISPONIVEL
+        - ASSENTO_NAO_PERMITIDO_BEBE
+        - ASSENTO_SAIDA_EMERGENCIA_RESTRITO
+        - SERVICO_INDISPONIVEL
+        - SERVICO_OBRIGATORIO
+        - RESERVA_NAO_ENCONTRADA
+        - RESERVA_ESTADO_INVALIDO
+        - RESERVA_CONFLITO_CONCORRENCIA
+        - TROCA_DE_TITULAR
+        - CANCELAMENTO_DEIXA_MENOR_SEM_RESPONSAVEL
+        - PAGAMENTO_EM_CONFIRMACAO
+        - PAGAMENTO_FORA_DO_PRAZO
+        - PAGAMENTO_VALOR_INCORRETO
+        - PAGAMENTO_CARTAO_NAO_FICTICIO
+        - PAGAMENTO_NAO_CONFIRMADO
+        - EMISSAO_FORA_DO_PRAZO
+        - ALTERACAO_NAO_PERMITIDA
+        - ALTERACAO_PENDENTE_EXISTENTE
+        - REEMBOLSO_INTEGRAL_NAO_PERMITIDO
+        - REEMBOLSO_ESTADO_INVALIDO
+        - RELOGIO_RETROCESSO
+        - RECURSO_EM_USO
+        - FAMILIA_TARIFARIA_INVALIDA
+        - CATALOGO_SEM_OPCAO_REEMBOLSAVEL
+        - SERVICO_AUXILIAR_INVALIDO
+        - COMPANHIA_PRINCIPAL_NAO_EXCLUIVEL
+        - ERRO_INTERNO
+
+    # ─────────── Catálogo ───────────
+    Rota:
+      type: object
+      description: |
+        Rota configurada: par de aeroportos de origem e destino (IATA), cada um com seu país. Os
+        voos são vendidos pela XX (RN37) e a companhia operadora é definida por voo (RN38). Na busca, os países informados
+        devem conferir com `paisOrigem` e `paisDestino` da rota, senão `ROTA_NAO_ENCONTRADA` (RN35).
+      required: [origem, destino, paisOrigem, paisDestino, voosPorDia]
+      properties:
+        id: { $ref: '#/components/schemas/RotaId', readOnly: true }
+        origem: { $ref: '#/components/schemas/Aeroporto' }
+        destino: { $ref: '#/components/schemas/Aeroporto' }
+        paisOrigem:
+          $ref: '#/components/schemas/CodigoPais'
+          description: País do aeroporto de origem, cadastrado em países (RF32)
+        paisDestino:
+          $ref: '#/components/schemas/CodigoPais'
+          description: País do aeroporto de destino, cadastrado em países (RF32)
+        internacional:
+          type: boolean
+          readOnly: true
+          description: Verdadeiro quando `paisOrigem` e `paisDestino` são diferentes
+        voosPorDia: { type: integer, minimum: 0, maximum: 24 }
+        duracaoMinutos: { type: integer, minimum: 1 }
+        equipamentos:
+          type: array
+          description: Equipamentos usados na geração dos voos
+          items: { type: string }
+    Equipamento:
+      type: object
+      required: [codigo, nome, cabines]
+      properties:
+        codigo: { type: string, examples: ['320'] }
+        nome: { type: string, examples: [Airbus A320] }
+        cabines:
+          type: array
+          minItems: 1
+          items:
+            type: object
+            required: [cabine, primeiraFileira, ultimaFileira, layout]
+            properties:
+              cabine: { $ref: '#/components/schemas/Cabine' }
+              primeiraFileira: { type: integer, minimum: 1 }
+              ultimaFileira: { type: integer, minimum: 1 }
+              layout:
+                type: string
+                description: Colunas separadas por corredor
+                examples: [ABC-DEF]
+              fileirasSaidaEmergencia: { type: array, items: { type: integer } }
+    Voo:
+      type: object
+      description: |
+        Voo vendido pela XX (`companhiaMarketing`, `numero`) e operado pela `companhiaOperadora`
+        (XX ou parceira), com `numeroOperador` (RN37, RN38).
+      required: [id, companhiaMarketing, numero, companhiaOperadora, numeroOperador, origem, destino, paisOrigem, paisDestino, partida, chegada, equipamento, situacao]
+      properties:
+        id: { $ref: '#/components/schemas/VooId' }
+        companhiaMarketing:
+          $ref: '#/components/schemas/CodigoCompanhia'
+          const: XX
+          readOnly: true
+          description: Companhia que vende o voo, sempre a principal XX (RN37)
+        numero:
+          $ref: '#/components/schemas/NumeroVoo'
+          description: Número do voo na XX
+        companhiaOperadora:
+          $ref: '#/components/schemas/CodigoCompanhia'
+          description: Companhia que opera o voo, XX ou parceira (RN38)
+          examples: [LU]
+        numeroOperador:
+          $ref: '#/components/schemas/NumeroVoo'
+          description: Número do voo na companhia operadora; igual a `numero` quando a operadora é a XX
+          examples: [LU5678]
+        origem: { $ref: '#/components/schemas/Aeroporto' }
+        destino: { $ref: '#/components/schemas/Aeroporto' }
+        paisOrigem:
+          $ref: '#/components/schemas/CodigoPais'
+          description: País de origem, o informado na busca (RN35)
+        paisDestino:
+          $ref: '#/components/schemas/CodigoPais'
+          description: País de destino, o informado na busca (RN35)
+        partida: { type: string, format: date-time }
+        chegada: { type: string, format: date-time }
+        equipamento: { type: string }
+        situacao: { type: string, enum: [PROGRAMADO, ALTERADO, CANCELADO] }
+        fonte:
+          type: string
+          enum: [GERADO, CRIADO, ALTERADO]
+          description: Apenas na API de ambiente
+    DadosVoo:
+      type: object
+      description: Os países vêm da rota (`rotaId`). A companhia de marketing é sempre a XX (RN37)
+      required: [numero, rotaId, partida, chegada, equipamento]
+      properties:
+        numero:
+          $ref: '#/components/schemas/NumeroVoo'
+          description: Número do voo na XX
+        rotaId: { $ref: '#/components/schemas/RotaId' }
+        partida: { type: string, format: date-time }
+        chegada: { type: string, format: date-time }
+        equipamento: { type: string }
+        companhiaOperadora:
+          $ref: '#/components/schemas/CodigoCompanhia'
+          default: XX
+          description: |
+            XX ou parceira cadastrada (RF33), em qualquer rota
+        numeroOperador:
+          $ref: '#/components/schemas/NumeroVoo'
+          description: |
+            Número do voo na operadora, com o código dela. Obrigatório quando a operadora é
+            parceira; com a XX, é igual a `numero`
+    Pais:
+      type: object
+      description: Regras de entrada de um país (RN07, RN08, RN29, RF32)
+      required: [codigo]
+      properties:
+        codigo: { $ref: '#/components/schemas/CodigoPais' }
+        nome: { type: string, examples: [Brasil] }
+        aceitaIdentidadeDe:
+          type: array
+          description: |
+            Países cuja identidade nacional é aceita para entrar neste país (RN07), por exemplo
+            os do Mercosul e associados. Sem a lista, só passaporte.
+          items: { $ref: '#/components/schemas/CodigoPais' }
+          default: []
+          examples: [[AR, UY, PY, CL, BO, PE, CO, EC, VE]]
+        validadeMinimaMeses:
+          type: integer
+          minimum: 0
+          default: 0
+          description: Meses de validade do documento exigidos além da data do último voo, quando o país é destino (RN08)
+        exigeGenero:
+          type: boolean
+          default: false
+          description: Gênero do passageiro obrigatório quando o país está na viagem, como nos EUA (RN29)
+    Companhia:
+      type: object
+      description: |
+        Companhia principal ou parceira (RN37, RF33). A principal é a `XX`, única e não
+        excluível; parceiras iniciais: `LU`, `KK` e `YY`. Qualquer parceira pode operar voos de
+        qualquer rota.
+      required: [codigo, nome]
+      properties:
+        codigo: { $ref: '#/components/schemas/CodigoCompanhia' }
+        nome: { type: string, examples: [Companhia XX] }
+        principal:
+          type: boolean
+          readOnly: true
+          description: Verdadeiro só para a XX. Companhias criadas pelo ambiente são sempre parceiras
+    FamiliaTarifaria:
+      type: object
+      description: |
+        Regras da família tarifária (RN12, RN13, RN20, RN23).
+        - Bagagem de mão de ao menos 1 volume de 10 kg; a despachada pode ser zero (RN12).
+          Senão, `FAMILIA_TARIFARIA_INVALIDA`.
+        - Na alteração e no reembolso voluntários, a soma da multa e do percentual retido é
+          limitada ao valor da tarifa (RN23).
+        - Cada cabine deve manter ao menos uma família com reembolso permitido, multa fixa zero e
+          percentual retido de no máximo 5% (`CATALOGO_SEM_OPCAO_REEMBOLSAVEL`, RN33).
+        - O reembolso governa só a tarifa e os serviços: as taxas dos trechos não utilizados são
+          sempre reembolsadas (RN24), e os serviços só são devolvidos se `reembolso.permitido` (RN25).
+        - Vale em todos os trechos, inclusive nos operados por parceiras (RN40).
+      required: [codigo, nome, cabine, bagagem, assentoIncluso, emissao, alteracao, reembolso]
+      properties:
+        codigo: { type: string, examples: [LIGHT] }
+        nome: { type: string, examples: [Light] }
+        cabine: { $ref: '#/components/schemas/Cabine' }
+        bagagem:
+          type: object
+          required: [mao, despachada]
+          properties:
+            mao:
+              $ref: '#/components/schemas/Franquia'
+              description: Mínimo de 1 volume de 10 kg (RN12)
+            despachada: { $ref: '#/components/schemas/Franquia' }
+        assentoIncluso: { type: boolean }
+        emissao:
+          type: object
+          required: [prazoHorasAposReserva]
+          properties:
+            prazoHorasAposReserva:
+              type: integer
+              minimum: 1
+              description: Limitado a 2h antes do embarque do primeiro voo (RN13)
+        alteracao: { $ref: '#/components/schemas/RegraCondicao' }
+        reembolso: { $ref: '#/components/schemas/RegraCondicao' }
+    Franquia:
+      type: object
+      required: [quantidade, pesoKg]
+      properties:
+        quantidade: { type: integer, minimum: 0 }
+        pesoKg: { type: integer, minimum: 0 }
+    RegraCondicao:
+      type: object
+      required: [permitido]
+      properties:
+        permitido: { type: boolean }
+        multa: { $ref: '#/components/schemas/Valor' }
+        moeda: { $ref: '#/components/schemas/Moeda' }
+        percentualRetido:
+          type: integer
+          minimum: 0
+          maximum: 100
+          description: Percentual da tarifa retido, além da multa. A soma com a multa é limitada à tarifa (RN23)
+        ateHorasAntesEmbarque:
+          type: integer
+          minimum: 2
+          description: Limite mínimo de 2h (RN20)
+    Tarifa:
+      type: object
+      required: [rotaId, cabine, familiaTarifaria, tipoPassageiro, valor, moeda]
+      properties:
+        id: { type: string, readOnly: true }
+        rotaId: { $ref: '#/components/schemas/RotaId' }
+        cabine: { $ref: '#/components/schemas/Cabine' }
+        familiaTarifaria: { type: string }
+        tipoPassageiro: { $ref: '#/components/schemas/TipoPassageiro' }
+        valor: { $ref: '#/components/schemas/Valor' }
+        moeda: { $ref: '#/components/schemas/Moeda' }
+    Taxa:
+      type: object
+      required: [codigo, nome, aplicacao, valor, moeda]
+      properties:
+        codigo: { type: string, examples: [BR] }
+        nome: { type: string, examples: [Taxa de embarque] }
+        aplicacao: { type: string, enum: [POR_PASSAGEIRO, POR_TRECHO] }
+        tiposPassageiro: { type: array, items: { $ref: '#/components/schemas/TipoPassageiro' } }
+        aeroporto:
+          $ref: '#/components/schemas/Aeroporto'
+          description: Se informado, aplica-se só a voos com partida neste aeroporto
+        apenasInternacional: { type: boolean, default: false }
+        valor: { $ref: '#/components/schemas/Valor' }
+        moeda: { $ref: '#/components/schemas/Moeda' }
+    ServicoAuxiliar:
+      type: object
+      required: [codigo, tipo, nome, preco, moeda, aplicacao]
+      properties:
+        codigo: { type: string, examples: [BAG23] }
+        tipo:
+          type: string
+          enum: [BAGAGEM, ASSENTO, PASSAGEIRO_DESACOMPANHADO, REFEICAO, ASSISTENCIA_ESPECIAL, OUTRO]
+          description: '`ASSISTENCIA_ESPECIAL` (ex.: cadeira de rodas) tem sempre preço zero (RN31)'
+        nome: { type: string, examples: [Bagagem despachada 23kg] }
+        preco: { $ref: '#/components/schemas/Valor' }
+        moeda: { $ref: '#/components/schemas/Moeda' }
+        aplicacao: { type: string, enum: [POR_TRECHO, POR_RESERVA] }
+        tiposPassageiro: { type: array, items: { $ref: '#/components/schemas/TipoPassageiro' } }
+        maximoPorPassageiro: { type: integer, minimum: 1, default: 1 }
+
+    # ─────────── Busca e oferta ───────────
+    BuscaOfertas:
+      type: object
+      required: [jornadas, passageiros]
+      properties:
+        jornadas:
+          type: array
+          minItems: 1
+          maxItems: 6
+          description: Uma para ida, duas para ida e volta, até seis para múltiplos trechos
+          items:
+            type: object
+            description: |
+              Países obrigatórios (RN35): devem existir no cadastro de países, senão
+              `REQUISICAO_INVALIDA`; se há rota configurada para o par de aeroportos, devem
+              conferir com ela, senão `ROTA_NAO_ENCONTRADA`. Entram na semente determinística
+              `hash(semente, paisOrigem, origem, paisDestino, destino, data)`.
+            required: [origem, paisOrigem, destino, paisDestino, data]
+            properties:
+              origem: { $ref: '#/components/schemas/Aeroporto' }
+              paisOrigem:
+                $ref: '#/components/schemas/CodigoPais'
+                description: País do aeroporto de origem (RN35)
+              destino: { $ref: '#/components/schemas/Aeroporto' }
+              paisDestino:
+                $ref: '#/components/schemas/CodigoPais'
+                description: País do aeroporto de destino (RN35)
+                examples: [PT]
+              data: { type: string, format: date }
+        passageiros:
+          type: object
+          required: [ADT]
+          properties:
+            ADT: { type: integer, minimum: 0, maximum: 9 }
+            CHD: { type: integer, minimum: 0, maximum: 9, default: 0 }
+            INF: { type: integer, minimum: 0, maximum: 9, default: 0 }
+        cabine: { $ref: '#/components/schemas/Cabine' }
+        maxConexoes: { type: integer, minimum: 0, maximum: 2, default: 1 }
+        moeda:
+          $ref: '#/components/schemas/Moeda'
+          description: |
+            Opcional. Para consumidores do Brasil, só BRL (padrão); outra moeda é recusada com
+            `MOEDA_NAO_PERMITIDA` (RN34). Nos demais países, moeda livre (ISO 4217).
+    Oferta:
+      type: object
+      required: [id, validaAte, jornadas, familiaTarifaria, cabine, preco]
+      properties:
+        id: { type: string, description: 'Identificador opaco e assinado; inclui os países de cada jornada (RN35)' }
+        validaAte: { type: string, format: date-time }
+        jornadas:
+          type: array
+          description: Voos vendidos pela XX, com a companhia operadora de cada um (RN37, RN38)
+          items:
+            type: object
+            required: [paisOrigem, paisDestino, voos]
+            properties:
+              paisOrigem:
+                $ref: '#/components/schemas/CodigoPais'
+                description: País de origem informado na busca (RN35)
+              paisDestino:
+                $ref: '#/components/schemas/CodigoPais'
+                description: País de destino informado na busca (RN35)
+              voos: { type: array, minItems: 1, items: { $ref: '#/components/schemas/Voo' } }
+              duracaoMinutos: { type: integer }
+        familiaTarifaria:
+          type: object
+          required: [codigo, nome]
+          properties:
+            codigo: { type: string }
+            nome: { type: string }
+        cabine: { $ref: '#/components/schemas/Cabine' }
+        assentosDisponiveis: { type: integer }
+        preco: { $ref: '#/components/schemas/Preco' }
+    Preco:
+      type: object
+      description: Preço separado por tipo de passageiro (RN11)
+      required: [moeda, porTipo, total]
+      properties:
+        moeda: { $ref: '#/components/schemas/Moeda' }
+        porTipo:
+          type: array
+          items:
+            type: object
+            required: [tipo, quantidade, tarifa, taxas, servicos, total]
+            properties:
+              tipo: { $ref: '#/components/schemas/TipoPassageiro' }
+              quantidade: { type: integer, minimum: 1 }
+              tarifa: { $ref: '#/components/schemas/Valor' }
+              taxas: { $ref: '#/components/schemas/Valor' }
+              servicos: { $ref: '#/components/schemas/Valor' }
+              total:
+                $ref: '#/components/schemas/Valor'
+                description: Total por passageiro deste tipo
+        total:
+          $ref: '#/components/schemas/Valor'
+          description: Total da oferta ou reserva
+    MapaAssentos:
+      type: object
+      required: [vooId, cabines]
+      properties:
+        vooId: { $ref: '#/components/schemas/VooId' }
+        equipamento: { type: string }
+        cabines:
+          type: array
+          items:
+            type: object
+            required: [cabine, layout, fileiras]
+            properties:
+              cabine: { $ref: '#/components/schemas/Cabine' }
+              layout: { type: string, examples: [ABC-DEF] }
+              fileiras:
+                type: array
+                items:
+                  type: object
+                  required: [numero, assentos]
+                  properties:
+                    numero: { type: integer }
+                    saidaEmergencia: { type: boolean }
+                    assentos:
+                      type: array
+                      items:
+                        type: object
+                        required: [codigo, disponivel]
+                        properties:
+                          codigo: { type: string, examples: [12A] }
+                          disponivel: { type: boolean }
+                          caracteristicas:
+                            type: array
+                            items: { type: string, enum: [JANELA, CORREDOR, MEIO, ESPACO_EXTRA] }
+                          preco: { $ref: '#/components/schemas/Valor' }
+                          passageiroId:
+                            $ref: '#/components/schemas/PassageiroId'
+                            description: Preenchido quando o assento é da própria reserva
+
+    # ─────────── Reserva ───────────
+    NovaReserva:
+      type: object
+      required: [ofertaId, contato, passageiros]
+      properties:
+        ofertaId: { type: string }
+        contato: { $ref: '#/components/schemas/Contato' }
+        passageiros:
+          type: array
+          minItems: 1
+          items: { $ref: '#/components/schemas/NovoPassageiro' }
+        servicos: { type: array, items: { $ref: '#/components/schemas/PedidoServico' } }
+        assentos: { type: array, items: { $ref: '#/components/schemas/AssentoPassageiro' } }
+    NovoPassageiro:
+      type: object
+      required: [id, nome, sobrenome, nascimento]
+      properties:
+        id:
+          $ref: '#/components/schemas/PassageiroId'
+          description: Identificador escolhido pelo consumidor, único na reserva
+        nome: { type: string }
+        sobrenome: { type: string }
+        nascimento: { type: string, format: date }
+        genero: { $ref: '#/components/schemas/Genero' }
+        documento:
+          $ref: '#/components/schemas/DocumentoViagem'
+          description: Obrigatório em voo internacional (RN07, RN08)
+        responsavelId:
+          $ref: '#/components/schemas/PassageiroId'
+          description: Adulto responsável, com 18 anos ou mais na data do voo, obrigatório para bebês (RN04)
+    DocumentoViagem:
+      type: object
+      description: |
+        Documento de viagem (RN07, RN08). IDENTIDADE só é aceita se todos os países da viagem,
+        fora o emissor, aceitam a identidade do país emissor; senão é exigido PASSAPORTE.
+        Deve valer até o último voo somado à validade mínima do país de destino mais exigente.
+      required: [tipo, numero, paisEmissor, nacionalidade, validade]
+      properties:
+        tipo: { type: string, enum: [PASSAPORTE, IDENTIDADE] }
+        numero: { type: string }
+        paisEmissor: { $ref: '#/components/schemas/CodigoPais' }
+        nacionalidade: { $ref: '#/components/schemas/CodigoPais' }
+        validade: { type: string, format: date }
+    Contato:
+      type: object
+      required: [email, telefone]
+      properties:
+        email: { type: string, format: email }
+        telefone: { type: string, examples: ['+5511999999999'] }
+    PedidoServico:
+      type: object
+      required: [codigo, passageiroId]
+      properties:
+        codigo: { type: string }
+        passageiroId: { $ref: '#/components/schemas/PassageiroId' }
+        trecho:
+          type: integer
+          minimum: 1
+          description: Obrigatório para serviços por trecho
+        quantidade: { type: integer, minimum: 1, default: 1 }
+    AssentoPassageiro:
+      type: object
+      required: [passageiroId, assento]
+      properties:
+        passageiroId: { $ref: '#/components/schemas/PassageiroId' }
+        trecho:
+          type: integer
+          minimum: 1
+          description: Obrigatório em reservas; em `NovaReserva`, use `vooId`
+        vooId: { $ref: '#/components/schemas/VooId' }
+        assento: { type: string, examples: [12A] }
+    Reserva:
+      type: object
+      required: [localizador, estado, versao, criadaEm, contato, passageiros, trechos, preco, saldoDevido, familiaTarifaria]
+      properties:
+        localizador: { $ref: '#/components/schemas/LocalizadorValor' }
+        estado: { $ref: '#/components/schemas/EstadoReserva' }
+        versao: { type: string, description: Usada no cabeçalho If-Match }
+        criadaEm: { type: string, format: date-time }
+        prazoPagamento: { type: string, format: date-time, description: RN14 }
+        prazoEmissao: { type: string, format: date-time, description: RN13 }
+        contato: { $ref: '#/components/schemas/Contato' }
+        passageiros: { type: array, items: { $ref: '#/components/schemas/Passageiro' } }
+        trechos: { type: array, items: { $ref: '#/components/schemas/Trecho' } }
+        servicos: { type: array, items: { $ref: '#/components/schemas/ServicoReserva' } }
+        familiaTarifaria: { $ref: '#/components/schemas/FamiliaTarifaria' }
+        preco: { $ref: '#/components/schemas/Preco' }
+        saldoDevido: { $ref: '#/components/schemas/Valor' }
+        pagamentos: { type: array, items: { $ref: '#/components/schemas/Pagamento' } }
+        reembolsos: { type: array, items: { $ref: '#/components/schemas/Reembolso' } }
+        alteracaoPendente: { $ref: '#/components/schemas/Alteracao' }
+    Passageiro:
+      type: object
+      required: [id, nome, sobrenome, nascimento, situacao, avisos, tipos]
+      properties:
+        id: { $ref: '#/components/schemas/PassageiroId' }
+        nome: { type: string }
+        sobrenome: { type: string }
+        nascimento: { type: string, format: date }
+        genero: { $ref: '#/components/schemas/Genero' }
+        documento: { $ref: '#/components/schemas/DocumentoViagem' }
+        responsavelId: { $ref: '#/components/schemas/PassageiroId' }
+        situacao:
+          type: string
+          enum: [ATIVO, CANCELADO]
+          description: |
+            CANCELADO após o cancelamento do passageiro ou da reserva (RN30). Passageiro
+            cancelado permanece na reserva, sem assentos, serviços nem bilhetes válidos.
+        avisos:
+          type: array
+          description: Alertas não bloqueantes, recalculados a cada alteração da reserva (RN28)
+          items:
+            type: string
+            enum: [AUTORIZACAO_MENOR_NECESSARIA]
+        tipos:
+          type: array
+          description: Tipo do passageiro em cada trecho, calculado na data do voo (RN02)
+          items:
+            type: object
+            required: [trecho, tipo]
+            properties:
+              trecho: { type: integer }
+              tipo: { $ref: '#/components/schemas/TipoPassageiro' }
+        assentos:
+          type: array
+          items:
+            type: object
+            required: [trecho, assento]
+            properties:
+              trecho: { type: integer }
+              assento: { type: string }
+        bilhetes:
+          type: array
+          description: |
+            Bilhetes emitidos sempre pela XX (RN37). A companhia operadora de cada trecho está em
+            `trechos[].voo.companhiaOperadora` (RN38).
+          items:
+            type: object
+            required: [numero, companhiaEmissora, situacao, emitidoEm]
+            properties:
+              numero: { type: string, pattern: '^[0-9]{13}$' }
+              companhiaEmissora:
+                $ref: '#/components/schemas/CodigoCompanhia'
+                const: XX
+                readOnly: true
+                description: Companhia que emite o bilhete, sempre a principal XX (RN37)
+              situacao: { type: string, enum: [EMITIDO, CANCELADO] }
+              emitidoEm: { type: string, format: date-time }
+    Trecho:
+      type: object
+      required: [numero, jornada, voo, cabine, situacao]
+      properties:
+        numero: { type: integer, minimum: 1 }
+        jornada: { type: integer, minimum: 1 }
+        voo:
+          $ref: '#/components/schemas/Voo'
+          description: |
+            Cópia do voo contratado, com a companhia operadora (RN38). Ajustes do voo atualizam
+            só esta cópia; o localizador não muda (RN36)
+        cabine: { $ref: '#/components/schemas/Cabine' }
+        situacao:
+          type: string
+          enum: [CONFIRMADO, ALTERADO, CANCELADO]
+          description: |
+            ALTERADO ou CANCELADO só quando a alteração da companhia dá direito a reacomodação
+            (RN21). Alteração sem direito mantém CONFIRMADO, com o voo atualizado.
+        vooAnterior:
+          $ref: '#/components/schemas/Voo'
+          description: |
+            Voo como contratado, antes da alteração feita pela companhia. Não é sobrescrito em
+            alterações seguintes; aceitar ou reacomodar faz do voo atual o novo contratado.
+        avisadoEm:
+          type: string
+          format: date-time
+          description: Hora simulada em que a companhia alterou o voo (RN21)
+        direitoReacomodacao:
+          type: boolean
+          description: Verdadeiro quando a alteração dá direito a reacomodação sem custo ou reembolso integral (RN21)
+        motivoAlteracao:
+          type: string
+          enum: [CANCELAMENTO, MUDANCA_ROTA, ATRASO, MUDANCA_HORARIO]
+          description: |
+            Motivo da alteração da companhia (RN21). Dá direito: `CANCELAMENTO` e `MUDANCA_ROTA`
+            sempre; `ATRASO` acima de 4h do horário contratado; `MUDANCA_HORARIO` com variação
+            acima de 30min (doméstico) ou 1h (internacional), ou avisada com menos de 72h da
+            partida original.
+    ServicoReserva:
+      type: object
+      required: [id, codigo, tipo, passageiroId, quantidade, preco]
+      properties:
+        id: { type: string }
+        codigo: { type: string }
+        tipo: { type: string }
+        passageiroId: { $ref: '#/components/schemas/PassageiroId' }
+        trecho: { type: integer }
+        quantidade: { type: integer }
+        preco: { $ref: '#/components/schemas/Valor' }
+    PedidoAlteracao:
+      type: object
+      required: [trechos, ofertaId]
+      properties:
+        trechos:
+          type: array
+          minItems: 1
+          description: Números dos trechos substituídos (jornadas inteiras)
+          items: { type: integer, minimum: 1 }
+        ofertaId:
+          type: string
+          description: Oferta com os novos voos, obtida por nova busca
+    Alteracao:
+      type: object
+      required: [tipo, situacao, diferenca]
+      properties:
+        id: { type: string }
+        tipo: { type: string, enum: [VOO, SERVICO, ASSENTO] }
+        situacao:
+          type: string
+          enum: [SIMULADA, AGUARDANDO_PAGAMENTO, EFETIVADA, DESCARTADA]
+        motivoCompanhia:
+          type: boolean
+          description: Verdadeiro quando é reacomodação por alteração da companhia (RN21)
+        diferenca:
+          type: object
+          required: [moeda, tarifa, taxas, servicos, multa, total]
+          properties:
+            moeda: { $ref: '#/components/schemas/Moeda' }
+            tarifa: { $ref: '#/components/schemas/Valor' }
+            taxas: { $ref: '#/components/schemas/Valor' }
+            servicos: { $ref: '#/components/schemas/Valor' }
+            multa:
+              $ref: '#/components/schemas/Valor'
+              description: Fixa + percentual retido, limitada à tarifa (RN23). Zero na reacomodação da RN21
+            total:
+              $ref: '#/components/schemas/Valor'
+              description: Positivo a pagar, negativo a reembolsar
+        trechosNovos: { type: array, items: { $ref: '#/components/schemas/Trecho' } }
+
+    # ─────────── Pagamento e reembolso ───────────
+    NovoPagamento:
+      type: object
+      required: [valor, moeda, cartao]
+      properties:
+        valor: { $ref: '#/components/schemas/Valor' }
+        moeda: { $ref: '#/components/schemas/Moeda' }
+        alteracaoId:
+          type: string
+          description: Informar para pagar a diferença de uma alteração pendente
+        cartao:
+          type: object
+          required: [numero, titular, validade, cvv]
+          description: Somente cartões de teste (RNF03)
+          properties:
+            numero: { type: string, examples: ['4000000000000002'] }
+            titular: { type: string }
+            validade: { type: string, pattern: '^[0-9]{2}/[0-9]{2}$' }
+            cvv:
+              type: string
+              pattern: '^[0-9]{3,4}$'
+              writeOnly: true
+              description: Nunca persistido nem registrado em log, e fora do cálculo de idempotência (RNF03)
+    Pagamento:
+      type: object
+      required: [id, localizador, valor, moeda, situacao, solicitadoEm]
+      properties:
+        id: { type: string }
+        localizador: { $ref: '#/components/schemas/LocalizadorValor' }
+        alteracaoId: { type: string }
+        valor: { $ref: '#/components/schemas/Valor' }
+        moeda: { $ref: '#/components/schemas/Moeda' }
+        situacao: { $ref: '#/components/schemas/SituacaoPagamento' }
+        cartaoFinal: { type: string, examples: ['0002'] }
+        solicitadoEm: { type: string, format: date-time }
+        resolvidoEm: { type: string, format: date-time }
+        confirmarAte: { type: string, format: date-time, description: RN16 }
+        motivoRecusa: { type: string }
+    ComposicaoReembolso:
+      type: object
+      description: |
+        Composição do valor reembolsado (RN25), igual na simulação e no reembolso.
+        `total` = `tarifa` + `taxas` + `servicos`; a `tarifa` já vem líquida da multa, e a
+        `multa` é só informativa.
+      required: [moeda, tarifa, taxas, servicos, multa, total]
+      properties:
+        moeda: { $ref: '#/components/schemas/Moeda' }
+        tarifa:
+          $ref: '#/components/schemas/Valor'
+          description: Tarifa devolvida, já descontada a multa. Zero fora do prazo da família ou em família não reembolsável (RN20)
+        taxas:
+          $ref: '#/components/schemas/Valor'
+          description: Taxas dos trechos não utilizados, sempre devolvidas (RN24)
+        servicos:
+          $ref: '#/components/schemas/Valor'
+          description: |
+            Serviços auxiliares pagos, devolvidos só se a família tarifária permite reembolso
+            (`reembolso.permitido`), nas mesmas condições da tarifa (RN20, RN25); senão zero.
+            Integrais em INTEGRAL_COMPANHIA e DESISTENCIA_24H
+        multa:
+          $ref: '#/components/schemas/Valor'
+          description: |
+            Informativa: multa fixa + percentual retido, já descontada de `tarifa` e limitada a
+            ela (RN23, RN25). Não entra no `total`. Zero em INTEGRAL_COMPANHIA e DESISTENCIA_24H
+        total:
+          $ref: '#/components/schemas/Valor'
+          description: '`tarifa` + `taxas` + `servicos` (RN25)'
+    SimulacaoReembolso:
+      description: |
+        Simulação do reembolso do cancelamento da reserva ou de um passageiro (RF17). Regra de
+        cálculo, na primeira que se aplicar: `INTEGRAL_COMPANHIA` (RN21), `DESISTENCIA_24H`
+        (RN22), `FAMILIA_TARIFARIA` (RN20, RN23, RN24). `SEM_PAGAMENTO` quando não há valor
+        pago (composição zerada).
+      allOf:
+        - $ref: '#/components/schemas/ComposicaoReembolso'
+        - type: object
+          required: [permitido, valorPago, regra]
+          properties:
+            permitido:
+              type: boolean
+              description: |
+                Se o cancelamento simulado pode ser feito agora. Continua verdadeiro quando só as
+                taxas são reembolsadas (família não reembolsável ou fora do prazo, RN20, RN24)
+            motivo:
+              $ref: '#/components/schemas/CodigoErro'
+              description: |
+                Quando `permitido` é falso, a causa: `PAGAMENTO_EM_CONFIRMACAO` ou
+                `CANCELAMENTO_DEIXA_MENOR_SEM_RESPONSAVEL` (RN30). Quando `permitido` é verdadeiro,
+                só aparece como `REEMBOLSO_INTEGRAL_NAO_PERMITIDO`: a família não permite
+                reembolso da tarifa e dos serviços (ou o prazo passou) e só as taxas são
+                reembolsadas (RN20, RN24). Não bloqueia o cancelamento
+            passageiroId:
+              $ref: '#/components/schemas/PassageiroId'
+              description: Presente quando a simulação é do cancelamento de um passageiro (RN30)
+            valorPago:
+              $ref: '#/components/schemas/Valor'
+              description: Valor pago da reserva, ou a parte do passageiro
+            regra: { type: string, enum: [INTEGRAL_COMPANHIA, DESISTENCIA_24H, FAMILIA_TARIFARIA, SEM_PAGAMENTO] }
+            calculadoEm: { type: string, format: date-time }
+    Reembolso:
+      allOf:
+        - $ref: '#/components/schemas/ComposicaoReembolso'
+        - type: object
+          required: [id, motivo, situacao, criadoEm, concluirAte]
+          properties:
+            id: { type: string }
+            motivo:
+              type: string
+              enum: [CANCELAMENTO, CANCELAMENTO_PASSAGEIRO, CANCELAMENTO_COMPANHIA, REDUCAO_VALOR]
+              description: |
+                `CANCELAMENTO` da reserva, `CANCELAMENTO_PASSAGEIRO` (RN30),
+                `CANCELAMENTO_COMPANHIA` (RN21) ou `REDUCAO_VALOR` (diferença devolvida sem cancelar)
+            regra:
+              type: string
+              enum: [INTEGRAL_COMPANHIA, DESISTENCIA_24H, FAMILIA_TARIFARIA]
+              description: Regra de cálculo do cancelamento (RN20 a RN24). Ausente em `REDUCAO_VALOR`
+            aviso:
+              $ref: '#/components/schemas/CodigoErro'
+              description: |
+                Informativo, não bloqueante. `REEMBOLSO_INTEGRAL_NAO_PERMITIDO` quando a família não
+                permite reembolso da tarifa e dos serviços (ou o prazo passou) e só as taxas são
+                reembolsadas (RN20, RN24). Ausente nos demais casos
+            passageiroId:
+              $ref: '#/components/schemas/PassageiroId'
+              description: Presente só no cancelamento individual (`CANCELAMENTO_PASSAGEIRO`)
+            situacao: { type: string, enum: [PENDENTE, CONCLUIDO, RECUSADO] }
+            criadoEm: { type: string, format: date-time }
+            concluirAte:
+              type: string
+              format: date-time
+              description: |
+                Criação + 7 dias (RN32). No vencimento, o reembolso PENDENTE é concluído
+                automaticamente, salvo cenário `REEMBOLSO_RECUSADO`. Não reinicia em nova tentativa.
+            resolvidoEm: { type: string, format: date-time }
+
+    # ─────────── Eventos ───────────
+    Evento:
+      type: object
+      required: [id, tipo, ocorridoEm, localizador]
+      properties:
+        id: { type: string }
+        tipo:
+          type: string
+          description: |
+            `RESERVA_ATUALIZADA` também cobre a correção de nome, com reemissão de bilhetes (RN26).
+            `PASSAGEIRO_CANCELADO` traz o passageiro em `dados` (RN30). `TRECHO_ALTERADO` é enviado
+            em toda alteração da companhia, com ou sem direito a reacomodação (RN21).
+          enum:
+            - RESERVA_CRIADA
+            - RESERVA_ATUALIZADA
+            - RESERVA_PAGA
+            - RESERVA_EMITIDA
+            - RESERVA_CANCELADA
+            - PASSAGEIRO_CANCELADO
+            - PAGAMENTO_CONFIRMADO
+            - PAGAMENTO_RECUSADO
+            - ALTERACAO_EFETIVADA
+            - ALTERACAO_DESCARTADA
+            - TRECHO_ALTERADO
+            - TRECHO_CANCELADO
+            - REEMBOLSO_CRIADO
+            - REEMBOLSO_CONCLUIDO
+            - REEMBOLSO_RECUSADO
+        ocorridoEm: { type: string, format: date-time }
+        localizador: { $ref: '#/components/schemas/LocalizadorValor' }
+        versaoReserva: { type: string }
+        dados:
+          type: object
+          description: Detalhes do evento, por exemplo o pagamento ou o trecho afetado
+
+    # ─────────── Ambiente ───────────
+    Consumidor:
+      type: object
+      required: [nome, perfil]
+      properties:
+        id: { type: string, readOnly: true }
+        nome: { type: string }
+        perfil: { type: string, enum: [CONSUMO, AMBIENTE] }
+        pais:
+          $ref: '#/components/schemas/CodigoPais'
+          default: BR
+          description: País de venda. Para `BR`, os preços são sempre em BRL (RN34)
+        webhookUrl: { type: string, format: uri }
+        criadoEm: { type: string, format: date-time, readOnly: true }
+    ConsumidorComChave:
+      allOf:
+        - $ref: '#/components/schemas/Consumidor'
+        - type: object
+          required: [chave]
+          properties:
+            chave: { type: string, description: Exibida apenas uma vez }
+            webhookSegredo: { type: string, description: Exibido apenas uma vez }
+    Cenario:
+      type: object
+      required: [tipo, ativacao]
+      properties:
+        id: { type: string, readOnly: true }
+        tipo:
+          type: string
+          enum: [PAGAMENTO_RECUSADO, REEMBOLSO_RECUSADO, VOO_ATRASADO, VOO_CANCELADO, ASSENTO_ESGOTADO, PRECO_ALTERADO, LATENCIA]
+          description: |
+            - `PAGAMENTO_RECUSADO`: recusa a confirmação de pagamentos.
+            - `REEMBOLSO_RECUSADO`: recusa a conclusão automática de reembolsos no vencimento de `concluirAte` (RN32).
+            - `VOO_ATRASADO`, `VOO_CANCELADO`: aplicados como alteração de voo do ambiente, com a avaliação da RN21 (atraso só dá direito acima de 4h).
+            - `ASSENTO_ESGOTADO`, `PRECO_ALTERADO`, `LATENCIA`: na reserva de assento, na tarifação e no tempo de resposta.
+        escopo:
+          type: object
+          description: Sem escopo, vale para todos
+          properties:
+            consumidorId: { type: string }
+            rotaId: { $ref: '#/components/schemas/RotaId' }
+            vooId: { $ref: '#/components/schemas/VooId' }
+            localizador: { $ref: '#/components/schemas/LocalizadorValor' }
+        ativacao:
+          type: object
+          required: [modo]
+          properties:
+            modo: { type: string, enum: [SEMPRE, PROXIMAS, PROBABILIDADE] }
+            ocorrencias: { type: integer, minimum: 1, description: Para PROXIMAS }
+            probabilidade: { type: number, minimum: 0, maximum: 1, description: Para PROBABILIDADE }
+            restantes: { type: integer, readOnly: true }
+        parametros:
+          type: object
+          properties:
+            atrasoMinutos: { type: integer, minimum: 1, description: Para VOO_ATRASADO }
+            latenciaMs: { type: integer, minimum: 1, maximum: 60000, description: Para LATENCIA }
+            variacaoPrecoPercentual: { type: integer, minimum: -90, maximum: 500, description: Para PRECO_ALTERADO }
+            motivoRecusa: { type: string, description: Para PAGAMENTO_RECUSADO e REEMBOLSO_RECUSADO }
+    Relogio:
+      type: object
+      required: [agora, real, deslocamentoSegundos]
+      properties:
+        agora: { type: string, format: date-time, description: Hora simulada }
+        real: { type: string, format: date-time }
+        deslocamentoSegundos: { type: integer, minimum: 0 }

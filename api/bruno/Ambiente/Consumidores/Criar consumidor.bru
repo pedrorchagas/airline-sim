@@ -1,0 +1,46 @@
+meta {
+  name: Criar consumidor
+  type: http
+  seq: 1
+}
+
+post {
+  url: {{baseUrl}}/ambiente/consumidores
+  body: json
+  auth: inherit
+}
+
+body:json {
+  {
+    "nome": "Agência de testes",
+    "perfil": "CONSUMO",
+    "pais": "BR",
+    "webhookUrl": "http://localhost:9000/webhook"
+  }
+}
+
+script:post-response {
+  const c = res.getBody();
+  if (c && c.chave) {
+    bru.setVar("consumidorId", c.id);
+    bru.setVar("chaveConsumo", c.chave);
+  }
+}
+
+tests {
+  test("status 201", function () {
+    expect(res.getStatus()).to.equal(201);
+  });
+
+  test("tem identificador de correlação (RNF16)", function () {
+    expect(res.getHeader("x-correlacao-id")).to.be.a("string");
+  });
+}
+
+docs {
+  **RF26** - Cria o consumidor e devolve a chave e o segredo do webhook, **só nesta resposta**.
+  A chave é guardada em `chaveConsumo` para os próximos requests.
+
+  `pais` é o país de venda (padrão `BR`). Para `BR`, os preços são sempre em BRL e a busca com
+  outra moeda é recusada com `MOEDA_NAO_PERMITIDA`; nos demais países a moeda é livre (RN34).
+}

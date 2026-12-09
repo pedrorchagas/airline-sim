@@ -1,0 +1,47 @@
+meta {
+  name: Criar rota
+  type: http
+  seq: 2
+}
+
+post {
+  url: {{baseUrl}}/ambiente/rotas
+  body: json
+  auth: inherit
+}
+
+body:json {
+  {
+    "origem": "{{origem}}",
+    "destino": "OPO",
+    "paisOrigem": "BR",
+    "paisDestino": "PT",
+    "voosPorDia": 2,
+    "duracaoMinutos": 600,
+    "equipamentos": [
+      "320"
+    ]
+  }
+}
+
+tests {
+  test("status 201", function () {
+    expect(res.getStatus()).to.equal(201);
+  });
+
+  test("tem identificador de correlação (RNF16)", function () {
+    expect(res.getHeader("x-correlacao-id")).to.be.a("string");
+  });
+}
+
+docs {
+  **RF23** - Cria a rota. Os voos passam a ser gerados conforme `voosPorDia`.
+
+  `paisOrigem` e `paisDestino` são obrigatórios e devem existir em **Países** (RF32). A rota é
+  internacional (`internacional`, somente leitura) quando os países são diferentes; isso define as
+  exigências de documento e gênero da reserva (RN07, RN08, RN29).
+
+  A rota é só o par de aeroportos de origem e destino, cada um com seu país. Os voos são vendidos
+  pela `XX` (RN37) e a companhia operadora é definida por voo (RN38). Na busca de ofertas, os
+  países informados devem conferir com os da rota, senão `ROTA_NAO_ENCONTRADA` (RN35).
+}

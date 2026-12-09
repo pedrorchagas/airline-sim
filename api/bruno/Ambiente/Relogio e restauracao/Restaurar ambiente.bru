@@ -1,0 +1,23 @@
+meta {
+  name: Restaurar ambiente
+  type: http
+  seq: 3
+}
+
+post {
+  url: {{baseUrl}}/ambiente/restauracao
+  body: none
+  auth: inherit
+}
+
+tests {
+  test("status 204", function () {
+    expect(res.getStatus()).to.equal(204);
+  });
+}
+
+docs {
+  **RF31** - Apaga reservas, eventos, alterações de catálogo, de países e de companhias e
+  cenários, e zera o relógio. O catálogo, os países e as companhias (principal `XX` e parceiras
+  `LU`, `KK`, `YY`) voltam aos dados iniciais. Mantém consumidores e chaves.
+}

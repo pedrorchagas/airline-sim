@@ -1,0 +1,71 @@
+meta {
+  name: Listar reservas do inventario
+  type: http
+  seq: 3
+}
+
+get {
+  url: {{baseUrl}}/reservas?limite=20
+  body: none
+  auth: inherit
+}
+
+params:query {
+  limite: 20
+  ~cursor: 
+  ~estado: PENDENTE
+  ~criadaDe: {{dataIda}}
+  ~criadaAte: {{dataIda}}
+  ~vooDe: {{dataIda}}
+  ~vooAte: {{dataIda}}
+}
+
+tests {
+  test("status 200", function () {
+    expect(res.getStatus()).to.equal(200);
+  });
+
+  test("tem identificador de correlação (RNF16)", function () {
+    expect(res.getHeader("x-correlacao-id")).to.be.a("string");
+  });
+
+  test("itens é uma lista", function () {
+    expect(res.getBody().itens).to.be.an("array");
+  });
+
+  test("todos os itens são reservas visíveis à credencial (RN41, RNF02)", function () {
+    const itens = res.getBody().itens;
+    itens.forEach(r => {
+      expect(r.localizador).to.match(/^[A-Z0-9]{6}$/);
+      expect(r.estado).to.be.a("string");
+      expect(r.criadaEm).to.be.a("string");
+    });
+    const localizador = bru.getVar("localizador");
+    const semFiltros = !req.getUrl().match(/[?&](estado|criadaDe|criadaAte|vooDe|vooAte|cursor)=/);
+    if (localizador && semFiltros && itens.length < 20) {
+      expect(itens.map(r => r.localizador)).to.include(localizador);
+    }
+  });
+
+  test("ordenadas da mais recente para a mais antiga", function () {
+    const datas = res.getBody().itens.map(r => Date.parse(r.criadaEm));
+    for (let i = 1; i < datas.length; i++) {
+      expect(datas[i - 1]).to.be.at.least(datas[i]);
+    }
+  });
+}
+
+docs {
+  **RF34** - Lista só as reservas do inventário da credencial da chave, isto é, as criadas por ela
+  (RN41, RNF02). Reservas de outros consumidores nunca aparecem. Ordenadas da mais recente para a
+  mais antiga; paginadas por cursor (`limite` e `cursor`).
+
+  Filtros opcionais (desabilitados no exemplo):
+  - `estado`: estado da reserva.
+  - `criadaDe` / `criadaAte`: data de criação (inclusive).
+  - `vooDe` / `vooAte`: `vooDe` sobre a data do primeiro voo e `vooAte` sobre a data do último voo
+    (inclusive).
+
+  Quando a variável `localizador` existe (reserva criada nesta credencial) e a lista sem filtros
+  cabe em uma página, a reserva deve aparecer na lista.
+}

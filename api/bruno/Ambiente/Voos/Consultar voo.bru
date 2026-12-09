@@ -1,0 +1,37 @@
+meta {
+  name: Consultar voo
+  type: http
+  seq: 3
+}
+
+get {
+  url: {{baseUrl}}/ambiente/voos/{{vooId}}
+  body: none
+  auth: inherit
+}
+
+tests {
+  test("status 200", function () {
+    expect(res.getStatus()).to.equal(200);
+  });
+
+  test("tem identificador de correlação (RNF16)", function () {
+    expect(res.getHeader("x-correlacao-id")).to.be.a("string");
+  });
+
+  test("informa companhia de marketing e operadora (RN37, RN38)", function () {
+    const v = res.getBody();
+    expect(v.companhiaMarketing).to.equal("XX");
+    expect(v.numero).to.match(/^XX[0-9]{1,4}$/);
+    expect(v.companhiaOperadora).to.be.a("string");
+    expect(v.numeroOperador.slice(0, 2)).to.equal(v.companhiaOperadora);
+    expect(v.paisOrigem).to.be.a("string");
+    expect(v.paisDestino).to.be.a("string");
+  });
+}
+
+docs {
+  **RF22** - Voo, com a fonte (`GERADO`, `CRIADO` ou `ALTERADO`), a companhia de marketing
+  (`companhiaMarketing` XX, `numero`), a operadora (`companhiaOperadora`, `numeroOperador`) e os
+  países (`paisOrigem`, `paisDestino`) (RN37, RN38).
+}

@@ -1,0 +1,57 @@
+meta {
+  name: Criar voo
+  type: http
+  seq: 2
+}
+
+post {
+  url: {{baseUrl}}/ambiente/voos
+  body: json
+  auth: inherit
+}
+
+body:json {
+  {
+    "numero": "XX9001",
+    "rotaId": "{{origem}}-{{destino}}",
+    "partida": "{{dataIda}}T22:00:00-03:00",
+    "chegada": "{{dataIda}}T23:59:00-03:00",
+    "equipamento": "320",
+    "companhiaOperadora": "KK",
+    "numeroOperador": "KK9001"
+  }
+}
+
+script:post-response {
+  const v = res.getBody();
+  if (v && v.id) bru.setVar("vooId", v.id);
+}
+
+tests {
+  test("status 201", function () {
+    expect(res.getStatus()).to.equal(201);
+  });
+
+  test("tem identificador de correlação (RNF16)", function () {
+    expect(res.getHeader("x-correlacao-id")).to.be.a("string");
+  });
+
+  test("vendido pela XX e operado pela parceira (RN37, RN38)", function () {
+    const v = res.getBody();
+    expect(v.companhiaMarketing).to.equal("XX");
+    expect(v.numero).to.equal("XX9001");
+    expect(v.companhiaOperadora).to.equal("KK");
+    expect(v.numeroOperador).to.equal("KK9001");
+    expect(v.paisOrigem).to.equal(bru.getEnvVar("paisOrigem") || "BR");
+    expect(v.paisDestino).to.equal(bru.getEnvVar("paisDestino") || "PT");
+  });
+}
+
+docs {
+  **RF22** - Cria um voo extra na rota. Os países vêm da rota (`rotaId`).
+
+  - O voo é sempre vendido pela XX (`companhiaMarketing`, `numero` XX, RN37).
+  - `companhiaOperadora` é opcional (padrão `XX`); com parceira cadastrada (RF33), `numeroOperador`
+    (código da parceira) é obrigatório. Qualquer parceira pode operar voos de qualquer rota. No
+    exemplo, a parceira `KK` opera o voo GRU-LIS (codeshare, RN38).
+}

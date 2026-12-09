@@ -1,0 +1,46 @@
+meta {
+  name: Criar cenário: Preço alterado
+  type: http
+  seq: 5
+}
+
+post {
+  url: {{baseUrl}}/ambiente/cenarios
+  body: json
+  auth: inherit
+}
+
+body:json {
+  {
+    "tipo": "PRECO_ALTERADO",
+    "escopo": {
+      "rotaId": "{{origem}}-{{destino}}"
+    },
+    "ativacao": {
+      "modo": "PROXIMAS",
+      "ocorrencias": 1
+    },
+    "parametros": {
+      "variacaoPrecoPercentual": 10
+    }
+  }
+}
+
+script:post-response {
+  const c = res.getBody();
+  if (c && c.id) bru.setVar("cenarioId", c.id);
+}
+
+tests {
+  test("status 201", function () {
+    expect(res.getStatus()).to.equal(201);
+  });
+
+  test("tem identificador de correlação (RNF16)", function () {
+    expect(res.getHeader("x-correlacao-id")).to.be.a("string");
+  });
+}
+
+docs {
+  **RF29** - Cenário `PRECO_ALTERADO`. Guarda o id em `cenarioId`.
+}

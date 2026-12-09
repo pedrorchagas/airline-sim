@@ -1,0 +1,33 @@
+meta {
+  name: Emitir reserva
+  type: http
+  seq: 6
+}
+
+post {
+  url: {{baseUrl}}/reservas/{{localizador}}/emissao
+  body: none
+  auth: inherit
+}
+
+tests {
+  test("status 200", function () {
+    expect(res.getStatus()).to.equal(200);
+  });
+
+  test("tem identificador de correlação (RNF16)", function () {
+    expect(res.getHeader("x-correlacao-id")).to.be.a("string");
+  });
+
+  test("reserva EMITIDA", function () {
+    expect(res.getBody().estado).to.equal("EMITIDA");
+  });
+
+  test("todo passageiro com assento recebeu assento (RN17), bebê não (RN03)", function () {
+    res.getBody().passageiros.forEach(p => {
+      const ehBebe = p.tipos.some(t => t.tipo === "INF");
+      if (ehBebe) expect(p.assentos || []).to.have.length(0);
+      else expect(p.assentos).to.have.length.greaterThan(0);
+    });
+  });
+}
