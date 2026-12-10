@@ -1,0 +1,17 @@
+info:
+  name: Fluxos
+  type: folder
+  seq: 4
+
+request:
+  auth: inherit
+
+docs:
+  content: |-
+    Cenários de ponta a ponta para o **Runner** do Bruno (execute uma subpasta inteira).
+
+    **Atenção:** cada fluxo começa restaurando o ambiente (RF31), o que apaga todas as reservas da
+    instância. Use apenas em instância local ou de testes.
+
+    Requisitos: `chaveAmbiente` e `chaveConsumo` preenchidas no ambiente **Local**.
+  type: text/markdown

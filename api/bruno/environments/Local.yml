@@ -1,0 +1,15 @@
+variables:
+  - name: baseUrl
+    value: http://localhost:8080/v1
+  - name: origem
+    value: GRU
+  - name: paisOrigem
+    value: BR
+  - name: destino
+    value: LIS
+  - name: paisDestino
+    value: PT
+  - secret: true
+    name: chaveConsumo
+  - secret: true
+    name: chaveAmbiente

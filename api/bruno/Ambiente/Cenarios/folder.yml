@@ -1,0 +1,13 @@
+info:
+  name: Cenários
+  type: folder
+  seq: 10
+
+request:
+  auth: inherit
+
+docs:
+  content: |-
+    **RF29** - Regras de simulação. Escopo opcional (consumidor, rota, voo ou localizador) e ativação
+    `SEMPRE`, `PROXIMAS` (N ocorrências) ou `PROBABILIDADE` (sorteio determinístico pela semente).
+  type: text/markdown

@@ -1,0 +1,36 @@
+info:
+  name: Recusar pagamento
+  type: http
+  seq: 3
+
+http:
+  method: POST
+  url: "{{baseUrl}}/ambiente/pagamentos/{{pagamentoId}}/recusa"
+  body:
+    type: json
+    data: |-
+      {
+        "motivo": "SALDO_INSUFICIENTE"
+      }
+  auth: inherit
+
+runtime:
+  scripts:
+    - type: tests
+      code: |-
+        test("status 200", function () {
+          expect(res.getStatus()).to.equal(200);
+        });
+
+        test("tem identificador de correlação (RNF16)", function () {
+          expect(res.getHeader("x-correlacao-id")).to.be.a("string");
+        });
+
+settings:
+  encodeUrl: true
+  timeout: 0
+  followRedirects: true
+  maxRedirects: 5
+  forwardAuthorizationHeader: true
+
+docs: "**RF21** - Recusa um pagamento. A reserva continua PENDENTE e aceita nova tentativa no prazo."

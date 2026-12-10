@@ -1,0 +1,34 @@
+info:
+  name: Gerar nova chave
+  type: http
+  seq: 4
+
+http:
+  method: POST
+  url: "{{baseUrl}}/ambiente/consumidores/{{consumidorId}}/nova-chave"
+  auth: inherit
+
+runtime:
+  scripts:
+    - type: after-response
+      code: |-
+        const c = res.getBody();
+        if (c && c.chave) bru.setVar("chaveConsumo", c.chave);
+    - type: tests
+      code: |-
+        test("status 200", function () {
+          expect(res.getStatus()).to.equal(200);
+        });
+
+        test("tem identificador de correlação (RNF16)", function () {
+          expect(res.getHeader("x-correlacao-id")).to.be.a("string");
+        });
+
+settings:
+  encodeUrl: true
+  timeout: 0
+  followRedirects: true
+  maxRedirects: 5
+  forwardAuthorizationHeader: true
+
+docs: "**RF26** - Gera nova chave e revoga a anterior. Atualiza `chaveConsumo`."

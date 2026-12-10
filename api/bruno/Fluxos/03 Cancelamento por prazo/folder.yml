@@ -1,0 +1,11 @@
+info:
+  name: 03 Cancelamento por prazo
+  type: folder
+  seq: 3
+
+request:
+  auth: inherit
+
+docs:
+  content: Reserva não paga é cancelada ao vencer o prazo de pagamento (RN15, RF30).
+  type: text/markdown

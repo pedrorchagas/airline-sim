@@ -1,0 +1,59 @@
+info:
+  name: Criar oferta
+  type: http
+  seq: 1
+
+http:
+  method: POST
+  url: "{{baseUrl}}/ambiente/ofertas"
+  body:
+    type: json
+    data: |-
+      {
+        "voos": [
+          "{{vooId}}"
+        ],
+        "familiaTarifaria": "LIGHT",
+        "cabine": "ECONOMICA",
+        "validadeMinutos": 60,
+        "preco": {
+          "moeda": "BRL",
+          "total": 199800,
+          "porTipo": [
+            {
+              "tipo": "ADT",
+              "quantidade": 2,
+              "tarifa": 80000,
+              "taxas": 19900,
+              "servicos": 0,
+              "total": 99900
+            }
+          ]
+        }
+      }
+  auth: inherit
+
+runtime:
+  scripts:
+    - type: after-response
+      code: |-
+        const o = res.getBody();
+        if (o && o.id) bru.setVar("ofertaId", o.id);
+    - type: tests
+      code: |-
+        test("status 201", function () {
+          expect(res.getStatus()).to.equal(201);
+        });
+
+        test("tem identificador de correlação (RNF16)", function () {
+          expect(res.getHeader("x-correlacao-id")).to.be.a("string");
+        });
+
+settings:
+  encodeUrl: true
+  timeout: 0
+  followRedirects: true
+  maxRedirects: 5
+  forwardAuthorizationHeader: true
+
+docs: "**RF19** - Cria uma oferta com preço fixo. Ela aparece nas buscas compatíveis. Guarda `ofertaId`."

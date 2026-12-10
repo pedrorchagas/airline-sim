@@ -1,0 +1,26 @@
+info:
+  name: Desfazer alterações do voo
+  type: http
+  seq: 9
+
+http:
+  method: DELETE
+  url: "{{baseUrl}}/ambiente/voos/{{vooId}}"
+  auth: inherit
+
+runtime:
+  scripts:
+    - type: tests
+      code: |-
+        test("status 204", function () {
+          expect(res.getStatus()).to.equal(204);
+        });
+
+settings:
+  encodeUrl: true
+  timeout: 0
+  followRedirects: true
+  maxRedirects: 5
+  forwardAuthorizationHeader: true
+
+docs: "**RF22** - Volta o voo à forma gerada. Erro `RECURSO_EM_USO` se houver reservas com ele."

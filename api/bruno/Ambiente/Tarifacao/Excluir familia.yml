@@ -1,0 +1,28 @@
+info:
+  name: Excluir família tarifária
+  type: http
+  seq: 4
+
+http:
+  method: DELETE
+  url: "{{baseUrl}}/ambiente/familias-tarifarias/FLEX"
+  auth: inherit
+
+runtime:
+  scripts:
+    - type: tests
+      code: |-
+        test("status 204", function () {
+          expect(res.getStatus()).to.equal(204);
+        });
+
+settings:
+  encodeUrl: true
+  timeout: 0
+  followRedirects: true
+  maxRedirects: 5
+  forwardAuthorizationHeader: true
+
+docs: |-
+  **RF27** - Recusado se a cabine ficar sem família reembolsável com multa fixa zero e percentual
+  retido de até 5% (`CATALOGO_SEM_OPCAO_REEMBOLSAVEL`, RN33).

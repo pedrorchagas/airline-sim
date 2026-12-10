@@ -1,0 +1,36 @@
+info:
+  name: Consultar reembolsos
+  type: http
+  seq: 4
+
+http:
+  method: GET
+  url: "{{baseUrl}}/reservas/{{localizador}}/reembolsos"
+  auth: inherit
+
+runtime:
+  scripts:
+    - type: tests
+      code: |-
+        test("status 200", function () {
+          expect(res.getStatus()).to.equal(200);
+        });
+
+        test("tem identificador de correlação (RNF16)", function () {
+          expect(res.getHeader("x-correlacao-id")).to.be.a("string");
+        });
+
+settings:
+  encodeUrl: true
+  timeout: 0
+  followRedirects: true
+  maxRedirects: 5
+  forwardAuthorizationHeader: true
+
+docs: |-
+  **RF16** - Reembolsos da reserva e suas situações (`PENDENTE`, `CONCLUIDO`, `RECUSADO`).
+
+  Cada reembolso traz a composição `tarifa`, `taxas`, `servicos`, `multa` e `total` (RN25), o
+  `motivo` (`CANCELAMENTO`, `CANCELAMENTO_PASSAGEIRO`, `CANCELAMENTO_COMPANHIA`, `REDUCAO_VALOR`),
+  a `regra` de cálculo e o prazo `concluirAte` (criação + 7 dias, RN32). Quando só as taxas
+  foram reembolsadas, traz `aviso` `REEMBOLSO_INTEGRAL_NAO_PERMITIDO` (informativo, RN20, RN24).

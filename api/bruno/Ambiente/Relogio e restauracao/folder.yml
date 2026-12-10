@@ -1,0 +1,7 @@
+info:
+  name: Relógio e restauração
+  type: folder
+  seq: 11
+
+request:
+  auth: inherit

@@ -1,0 +1,11 @@
+info:
+  name: 02 Pagamento recusado
+  type: folder
+  seq: 2
+
+request:
+  auth: inherit
+
+docs:
+  content: Pagamento recusado mantém a reserva PENDENTE e permite nova tentativa (RN15, RN16).
+  type: text/markdown

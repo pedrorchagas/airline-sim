@@ -1,0 +1,46 @@
+info:
+  name: Criar taxa
+  type: http
+  seq: 10
+
+http:
+  method: POST
+  url: "{{baseUrl}}/ambiente/taxas"
+  body:
+    type: json
+    data: |-
+      {
+        "codigo": "BR",
+        "nome": "Taxa de embarque",
+        "aplicacao": "POR_TRECHO",
+        "tiposPassageiro": [
+          "ADT",
+          "CHD"
+        ],
+        "aeroporto": "{{origem}}",
+        "apenasInternacional": true,
+        "valor": 6500,
+        "moeda": "BRL"
+      }
+  auth: inherit
+
+runtime:
+  scripts:
+    - type: tests
+      code: |-
+        test("status 201", function () {
+          expect(res.getStatus()).to.equal(201);
+        });
+
+        test("tem identificador de correlação (RNF16)", function () {
+          expect(res.getHeader("x-correlacao-id")).to.be.a("string");
+        });
+
+settings:
+  encodeUrl: true
+  timeout: 0
+  followRedirects: true
+  maxRedirects: 5
+  forwardAuthorizationHeader: true
+
+docs: "**RF27**"

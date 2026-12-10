@@ -1,0 +1,34 @@
+info:
+  name: Consultar mapa de assentos da reserva
+  type: http
+  seq: 5
+
+http:
+  method: GET
+  url: "{{baseUrl}}/reservas/{{localizador}}/mapa-assentos?trecho=1"
+  params:
+    - name: trecho
+      value: "1"
+      type: query
+  auth: inherit
+
+runtime:
+  scripts:
+    - type: tests
+      code: |-
+        test("status 200", function () {
+          expect(res.getStatus()).to.equal(200);
+        });
+
+        test("tem identificador de correlação (RNF16)", function () {
+          expect(res.getHeader("x-correlacao-id")).to.be.a("string");
+        });
+
+settings:
+  encodeUrl: true
+  timeout: 0
+  followRedirects: true
+  maxRedirects: 5
+  forwardAuthorizationHeader: true
+
+docs: "**RF07** - Mapa do trecho, com os assentos da própria reserva indicados em `passageiroId`."

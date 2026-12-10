@@ -1,0 +1,68 @@
+info:
+  name: Buscar ofertas
+  type: http
+  seq: 2
+
+http:
+  method: POST
+  url: "{{baseUrl}}/ofertas/busca"
+  body:
+    type: json
+    data: |-
+      {
+        "jornadas": [
+          {
+            "origem": "{{origem}}",
+            "paisOrigem": "{{paisOrigem}}",
+            "destino": "{{destino}}",
+            "paisDestino": "{{paisDestino}}",
+            "data": "{{dataIda}}"
+          },
+          {
+            "origem": "{{destino}}",
+            "paisOrigem": "{{paisDestino}}",
+            "destino": "{{origem}}",
+            "paisDestino": "{{paisOrigem}}",
+            "data": "{{dataVolta}}"
+          }
+        ],
+        "passageiros": {
+          "ADT": 2,
+          "CHD": 1,
+          "INF": 1
+        },
+        "cabine": "ECONOMICA",
+        "maxConexoes": 1,
+        "moeda": "BRL"
+      }
+  auth: inherit
+
+runtime:
+  scripts:
+    - type: after-response
+      code: |-
+        const ofertas = res.getBody().ofertas || [];
+        if (ofertas.length > 0) {
+          bru.setVar("ofertaId", ofertas[0].id);
+          bru.setVar("vooId", ofertas[0].jornadas[0].voos[0].id);
+        }
+    - type: tests
+      code: |-
+        test("status 200", function () {
+          expect(res.getStatus()).to.equal(200);
+        });
+
+        test("tem identificador de correlação (RNF16)", function () {
+          expect(res.getHeader("x-correlacao-id")).to.be.a("string");
+        });
+
+        test("encontrou ofertas", function () {
+          expect(res.getBody().ofertas).to.have.length.greaterThan(0);
+        });
+
+settings:
+  encodeUrl: true
+  timeout: 0
+  followRedirects: true
+  maxRedirects: 5
+  forwardAuthorizationHeader: true
