@@ -1,0 +1,44 @@
+info:
+  name: Atualizar rota
+  type: http
+  seq: 3
+
+http:
+  method: PUT
+  url: "{{baseUrl}}/ambiente/rotas/{{origem}}-OPO"
+  body:
+    type: json
+    data: |-
+      {
+        "origem": "{{origem}}",
+        "destino": "OPO",
+        "paisOrigem": "BR",
+        "paisDestino": "PT",
+        "voosPorDia": 3,
+        "duracaoMinutos": 600,
+        "equipamentos": [
+          "320"
+        ]
+      }
+  auth: inherit
+
+runtime:
+  scripts:
+    - type: tests
+      code: |-
+        test("status 200", function () {
+          expect(res.getStatus()).to.equal(200);
+        });
+
+        test("tem identificador de correlação (RNF16)", function () {
+          expect(res.getHeader("x-correlacao-id")).to.be.a("string");
+        });
+
+settings:
+  encodeUrl: true
+  timeout: 0
+  followRedirects: true
+  maxRedirects: 5
+  forwardAuthorizationHeader: true
+
+docs: "**RF23** - `paisOrigem` e `paisDestino` são obrigatórios e devem existir em **Países** (RF32)."

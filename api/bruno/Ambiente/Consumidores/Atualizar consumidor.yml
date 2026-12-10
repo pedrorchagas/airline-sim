@@ -1,0 +1,39 @@
+info:
+  name: Atualizar consumidor
+  type: http
+  seq: 3
+
+http:
+  method: PUT
+  url: "{{baseUrl}}/ambiente/consumidores/{{consumidorId}}"
+  body:
+    type: json
+    data: |-
+      {
+        "nome": "Agência de testes",
+        "perfil": "CONSUMO",
+        "pais": "BR",
+        "webhookUrl": "http://localhost:9001/webhook"
+      }
+  auth: inherit
+
+runtime:
+  scripts:
+    - type: tests
+      code: |-
+        test("status 200", function () {
+          expect(res.getStatus()).to.equal(200);
+        });
+
+        test("tem identificador de correlação (RNF16)", function () {
+          expect(res.getHeader("x-correlacao-id")).to.be.a("string");
+        });
+
+settings:
+  encodeUrl: true
+  timeout: 0
+  followRedirects: true
+  maxRedirects: 5
+  forwardAuthorizationHeader: true
+
+docs: "**RF26** - Atualiza nome, país de venda (`pais`, RN34) e URL do webhook."

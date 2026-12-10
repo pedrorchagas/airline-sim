@@ -1,0 +1,55 @@
+info:
+  name: Cancelar passageiro
+  type: http
+  seq: 3
+
+http:
+  method: POST
+  url: "{{baseUrl}}/reservas/{{localizador}}/passageiros/P2/cancelamento"
+  auth: inherit
+
+runtime:
+  scripts:
+    - type: after-response
+      code: |-
+        const c = res.getBody();
+        if (c && c.reembolso) bru.setVar("reembolsoId", c.reembolso.id);
+    - type: tests
+      code: |-
+        test("status 200", function () {
+          expect(res.getStatus()).to.equal(200);
+        });
+
+        test("tem identificador de correlação (RNF16)", function () {
+          expect(res.getHeader("x-correlacao-id")).to.be.a("string");
+        });
+
+        test("passageiro CANCELADO", function () {
+          const r = res.getBody().reserva;
+          const p = r.passageiros.find(x => x.id === "P2");
+          expect(p.situacao).to.equal("CANCELADO");
+        });
+
+settings:
+  encodeUrl: true
+  timeout: 0
+  followRedirects: true
+  maxRedirects: 5
+  forwardAuthorizationHeader: true
+
+docs: |-
+  **RF15** - Cancela um passageiro (RN30), liberando seus assentos e serviços e cancelando seus
+  bilhetes. O passageiro fica `CANCELADO` e permanece na reserva, que mantém o estado. Permitido
+  em reserva PENDENTE, PAGA ou EMITIDA. O exemplo cancela `P2` (adulto sem bebê associado).
+
+  - Com valor pago, gera reembolso da parte do passageiro (motivo `CANCELAMENTO_PASSAGEIRO`,
+    guardado em `reembolsoId`), com as mesmas regras do cancelamento da reserva (RN20 a RN24) e
+    a composição `tarifa`, `taxas`, `servicos`, `multa` e `total` (RN25), inclusive o `aviso`
+    `REEMBOLSO_INTEGRAL_NAO_PERMITIDO` quando só as taxas são reembolsadas.
+  - O localizador não muda (RN36).
+  - Cancelar o último passageiro ativo cancela a reserva (estado CANCELADA, motivo `CANCELAMENTO`).
+  - Gera o evento `PASSAGEIRO_CANCELADO` (ou `RESERVA_CANCELADA`, se for o último).
+  - Use **Simular reembolso** com `passageiroId` para ver o valor antes.
+
+  Erros: `CANCELAMENTO_DEIXA_MENOR_SEM_RESPONSAVEL` (cancele antes o menor ou a reserva inteira),
+  `PAGAMENTO_EM_CONFIRMACAO`, `RESERVA_ESTADO_INVALIDO` (passageiro já cancelado).

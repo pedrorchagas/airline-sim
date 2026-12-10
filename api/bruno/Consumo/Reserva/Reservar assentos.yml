@@ -1,0 +1,57 @@
+info:
+  name: Reservar assentos
+  type: http
+  seq: 6
+
+http:
+  method: PUT
+  url: "{{baseUrl}}/reservas/{{localizador}}/assentos"
+  body:
+    type: json
+    data: |-
+      {
+        "assentos": [
+          {
+            "passageiroId": "P1",
+            "trecho": 1,
+            "assento": "20A"
+          },
+          {
+            "passageiroId": "P3",
+            "trecho": 1,
+            "assento": "20B"
+          },
+          {
+            "passageiroId": "P2",
+            "trecho": 1,
+            "assento": "20C"
+          }
+        ]
+      }
+  auth: inherit
+
+runtime:
+  scripts:
+    - type: tests
+      code: |-
+        test("status 200", function () {
+          expect(res.getStatus()).to.equal(200);
+        });
+
+        test("tem identificador de correlação (RNF16)", function () {
+          expect(res.getHeader("x-correlacao-id")).to.be.a("string");
+        });
+
+settings:
+  encodeUrl: true
+  timeout: 0
+  followRedirects: true
+  maxRedirects: 5
+  forwardAuthorizationHeader: true
+
+docs: |-
+  **RF09** - Marca assentos. Se a família tarifária não inclui assento (RN12), o serviço de assento
+  é cobrado; em reserva paga, vira alteração pendente.
+
+  Erros: `ASSENTO_INDISPONIVEL` (RN19), `ASSENTO_NAO_PERMITIDO_BEBE` (RN03),
+  `ASSENTO_SAIDA_EMERGENCIA_RESTRITO` (RN18).

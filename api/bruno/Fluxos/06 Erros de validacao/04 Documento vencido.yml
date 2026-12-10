@@ -1,0 +1,104 @@
+info:
+  name: Documento vencido (RN08)
+  type: http
+  seq: 5
+
+http:
+  method: POST
+  url: "{{baseUrl}}/reservas"
+  body:
+    type: json
+    data: |-
+      {
+        "ofertaId": "{{ofertaId}}",
+        "contato": {
+          "email": "contato@exemplo.com",
+          "telefone": "+5511999999999"
+        },
+        "passageiros": [
+          {
+            "id": "P1",
+            "nome": "Ana",
+            "sobrenome": "Teste",
+            "nascimento": "1990-05-10",
+            "genero": "F",
+            "documento": {
+              "tipo": "PASSAPORTE",
+              "numero": "FX100001",
+              "paisEmissor": "BR",
+              "nacionalidade": "BR",
+              "validade": "2020-01-01"
+            }
+          },
+          {
+            "id": "P2",
+            "nome": "Bruno",
+            "sobrenome": "Teste",
+            "nascimento": "1988-11-23",
+            "genero": "M",
+            "documento": {
+              "tipo": "PASSAPORTE",
+              "numero": "FX100002",
+              "paisEmissor": "BR",
+              "nacionalidade": "BR",
+              "validade": "2035-01-01"
+            }
+          },
+          {
+            "id": "P3",
+            "nome": "Carla",
+            "sobrenome": "Teste",
+            "nascimento": "2018-02-14",
+            "genero": "F",
+            "documento": {
+              "tipo": "PASSAPORTE",
+              "numero": "FX100003",
+              "paisEmissor": "BR",
+              "nacionalidade": "BR",
+              "validade": "2035-01-01"
+            }
+          },
+          {
+            "id": "P4",
+            "nome": "Davi",
+            "sobrenome": "Teste",
+            "nascimento": "2026-03-01",
+            "genero": "M",
+            "documento": {
+              "tipo": "PASSAPORTE",
+              "numero": "FX100004",
+              "paisEmissor": "BR",
+              "nacionalidade": "BR",
+              "validade": "2035-01-01"
+            },
+            "responsavelId": "P1"
+          }
+        ]
+      }
+  auth: inherit
+
+runtime:
+  scripts:
+    - type: tests
+      code: |-
+        test("status 422", function () {
+          expect(res.getStatus()).to.equal(422);
+        });
+
+        test("tem identificador de correlação (RNF16)", function () {
+          expect(res.getHeader("x-correlacao-id")).to.be.a("string");
+        });
+
+        test("erro DOCUMENTO_VENCIDO", function () {
+          const corpo = res.getBody();
+          expect(res.getHeader("content-type")).to.include("application/problem+json");
+          expect(corpo.codigo).to.equal("DOCUMENTO_VENCIDO");
+          expect(corpo.acao).to.be.a("string").and.not.empty;
+        });
+
+settings:
+  encodeUrl: true
+  timeout: 0
+  followRedirects: true
+  maxRedirects: 5
+  forwardAuthorizationHeader: true

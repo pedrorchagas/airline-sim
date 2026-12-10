@@ -1,0 +1,43 @@
+info:
+  name: Simular reacomodação
+  type: http
+  seq: 10
+
+http:
+  method: POST
+  url: "{{baseUrl}}/reservas/{{localizador}}/alteracoes/simulacao"
+  body:
+    type: json
+    data: |-
+      {
+        "trechos": [
+          1
+        ],
+        "ofertaId": "{{ofertaId}}"
+      }
+  auth: inherit
+
+runtime:
+  scripts:
+    - type: tests
+      code: |-
+        test("status 200", function () {
+          expect(res.getStatus()).to.equal(200);
+        });
+
+        test("tem identificador de correlação (RNF16)", function () {
+          expect(res.getHeader("x-correlacao-id")).to.be.a("string");
+        });
+
+        test("reacomodação sem custo (RN21)", function () {
+          const a = res.getBody();
+          expect(a.motivoCompanhia).to.equal(true);
+          expect(a.diferenca.total).to.be.at.most(0);
+        });
+
+settings:
+  encodeUrl: true
+  timeout: 0
+  followRedirects: true
+  maxRedirects: 5
+  forwardAuthorizationHeader: true

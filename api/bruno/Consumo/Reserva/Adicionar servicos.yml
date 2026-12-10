@@ -1,0 +1,51 @@
+info:
+  name: Adicionar serviços auxiliares
+  type: http
+  seq: 7
+
+http:
+  method: POST
+  url: "{{baseUrl}}/reservas/{{localizador}}/servicos"
+  body:
+    type: json
+    data: |-
+      {
+        "servicos": [
+          {
+            "codigo": "BAG23",
+            "passageiroId": "P1",
+            "trecho": 1,
+            "quantidade": 1
+          }
+        ]
+      }
+  auth: inherit
+
+runtime:
+  scripts:
+    - type: after-response
+      code: |-
+        const r = res.getBody();
+        if (r && r.servicos && r.servicos.length > 0) bru.setVar("servicoId", r.servicos[r.servicos.length - 1].id);
+    - type: tests
+      code: |-
+        test("status 200", function () {
+          expect(res.getStatus()).to.equal(200);
+        });
+
+        test("tem identificador de correlação (RNF16)", function () {
+          expect(res.getHeader("x-correlacao-id")).to.be.a("string");
+        });
+
+settings:
+  encodeUrl: true
+  timeout: 0
+  followRedirects: true
+  maxRedirects: 5
+  forwardAuthorizationHeader: true
+
+docs: |-
+  **RF06** - Inclui serviços. Em reserva PENDENTE, o preço é atualizado; em PAGA ou EMITIDA, é
+  criada `alteracaoPendente`, efetivada após o pagamento da diferença.
+
+  Erros: `SERVICO_INDISPONIVEL`, `ALTERACAO_PENDENTE_EXISTENTE`.

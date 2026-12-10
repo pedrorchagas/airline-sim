@@ -1,0 +1,30 @@
+info:
+  name: Concluir reembolso
+  type: http
+  seq: 4
+
+http:
+  method: POST
+  url: "{{baseUrl}}/ambiente/reembolsos/{{reembolsoId}}/conclusao"
+  auth: inherit
+
+runtime:
+  scripts:
+    - type: tests
+      code: |-
+        test("status 200", function () {
+          expect(res.getStatus()).to.equal(200);
+        });
+
+        test("tem identificador de correlação (RNF16)", function () {
+          expect(res.getHeader("x-correlacao-id")).to.be.a("string");
+        });
+
+settings:
+  encodeUrl: true
+  timeout: 0
+  followRedirects: true
+  maxRedirects: 5
+  forwardAuthorizationHeader: true
+
+docs: "**RF21** - Leva o reembolso a CONCLUIDO."

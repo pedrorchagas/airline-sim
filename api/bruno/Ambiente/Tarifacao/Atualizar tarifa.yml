@@ -1,0 +1,41 @@
+info:
+  name: Atualizar tarifa
+  type: http
+  seq: 7
+
+http:
+  method: PUT
+  url: "{{baseUrl}}/ambiente/tarifas/{{tarifaId}}"
+  body:
+    type: json
+    data: |-
+      {
+        "rotaId": "{{origem}}-{{destino}}",
+        "cabine": "ECONOMICA",
+        "familiaTarifaria": "FLEX",
+        "tipoPassageiro": "ADT",
+        "valor": 320000,
+        "moeda": "BRL"
+      }
+  auth: inherit
+
+runtime:
+  scripts:
+    - type: tests
+      code: |-
+        test("status 200", function () {
+          expect(res.getStatus()).to.equal(200);
+        });
+
+        test("tem identificador de correlação (RNF16)", function () {
+          expect(res.getHeader("x-correlacao-id")).to.be.a("string");
+        });
+
+settings:
+  encodeUrl: true
+  timeout: 0
+  followRedirects: true
+  maxRedirects: 5
+  forwardAuthorizationHeader: true
+
+docs: "**RF27**"

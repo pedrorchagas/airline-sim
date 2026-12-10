@@ -1,0 +1,50 @@
+info:
+  name: "Criar cenário: Latência"
+  type: http
+  seq: 6
+
+http:
+  method: POST
+  url: "{{baseUrl}}/ambiente/cenarios"
+  body:
+    type: json
+    data: |-
+      {
+        "tipo": "LATENCIA",
+        "escopo": {
+          "consumidorId": "{{consumidorId}}"
+        },
+        "ativacao": {
+          "modo": "PROBABILIDADE",
+          "probabilidade": 0.5
+        },
+        "parametros": {
+          "latenciaMs": 800
+        }
+      }
+  auth: inherit
+
+runtime:
+  scripts:
+    - type: after-response
+      code: |-
+        const c = res.getBody();
+        if (c && c.id) bru.setVar("cenarioId", c.id);
+    - type: tests
+      code: |-
+        test("status 201", function () {
+          expect(res.getStatus()).to.equal(201);
+        });
+
+        test("tem identificador de correlação (RNF16)", function () {
+          expect(res.getHeader("x-correlacao-id")).to.be.a("string");
+        });
+
+settings:
+  encodeUrl: true
+  timeout: 0
+  followRedirects: true
+  maxRedirects: 5
+  forwardAuthorizationHeader: true
+
+docs: "**RF29** - Cenário `LATENCIA`. Guarda o id em `cenarioId`."

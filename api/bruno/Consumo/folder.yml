@@ -1,0 +1,15 @@
+info:
+  name: Consumo
+  type: folder
+  seq: 2
+
+request:
+  auth: inherit
+
+docs:
+  content: |-
+    API de aquisição (RF01 a RF18). Usa a chave de consumo da coleção.
+
+    Os requests estão na ordem de uso: rodando a pasta **Ofertas** e depois **Reserva**, as variáveis
+    `ofertaId` e `localizador` são preenchidas automaticamente.
+  type: text/markdown

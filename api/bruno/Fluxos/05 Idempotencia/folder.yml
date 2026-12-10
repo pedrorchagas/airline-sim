@@ -1,0 +1,11 @@
+info:
+  name: 05 Idempotência
+  type: folder
+  seq: 5
+
+request:
+  auth: inherit
+
+docs:
+  content: A mesma `Idempotency-Key` não duplica a operação (RNF10).
+  type: text/markdown

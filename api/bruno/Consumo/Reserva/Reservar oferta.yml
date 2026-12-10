@@ -1,0 +1,129 @@
+info:
+  name: Reservar oferta
+  type: http
+  seq: 1
+
+http:
+  method: POST
+  url: "{{baseUrl}}/reservas"
+  body:
+    type: json
+    data: |-
+      {
+        "ofertaId": "{{ofertaId}}",
+        "contato": {
+          "email": "contato@exemplo.com",
+          "telefone": "+5511999999999"
+        },
+        "passageiros": [
+          {
+            "id": "P1",
+            "nome": "Ana",
+            "sobrenome": "Teste",
+            "nascimento": "1990-05-10",
+            "genero": "F",
+            "documento": {
+              "tipo": "PASSAPORTE",
+              "numero": "FX100001",
+              "paisEmissor": "BR",
+              "nacionalidade": "BR",
+              "validade": "2035-01-01"
+            }
+          },
+          {
+            "id": "P2",
+            "nome": "Bruno",
+            "sobrenome": "Teste",
+            "nascimento": "1988-11-23",
+            "genero": "M",
+            "documento": {
+              "tipo": "PASSAPORTE",
+              "numero": "FX100002",
+              "paisEmissor": "BR",
+              "nacionalidade": "BR",
+              "validade": "2035-01-01"
+            }
+          },
+          {
+            "id": "P3",
+            "nome": "Carla",
+            "sobrenome": "Teste",
+            "nascimento": "2018-02-14",
+            "genero": "F",
+            "documento": {
+              "tipo": "PASSAPORTE",
+              "numero": "FX100003",
+              "paisEmissor": "BR",
+              "nacionalidade": "BR",
+              "validade": "2035-01-01"
+            }
+          },
+          {
+            "id": "P4",
+            "nome": "Davi",
+            "sobrenome": "Teste",
+            "nascimento": "2026-03-01",
+            "genero": "M",
+            "documento": {
+              "tipo": "PASSAPORTE",
+              "numero": "FX100004",
+              "paisEmissor": "BR",
+              "nacionalidade": "BR",
+              "validade": "2035-01-01"
+            },
+            "responsavelId": "P1"
+          }
+        ]
+      }
+  auth: inherit
+
+runtime:
+  scripts:
+    - type: after-response
+      code: |-
+        const r = res.getBody();
+        if (r && r.localizador) {
+          bru.setVar("localizador", r.localizador);
+          bru.setVar("prazoPagamento", r.prazoPagamento);
+          bru.setVar("saldoDevido", r.saldoDevido);
+          bru.setVar("moeda", r.preco.moeda);
+          bru.setVar("vooId", r.trechos[0].voo.id);
+        }
+    - type: tests
+      code: |-
+        test("status 201", function () {
+          expect(res.getStatus()).to.equal(201);
+        });
+
+        test("tem identificador de correlação (RNF16)", function () {
+          expect(res.getHeader("x-correlacao-id")).to.be.a("string");
+        });
+
+        test("reserva PENDENTE com localizador de 6 caracteres", function () {
+          const r = res.getBody();
+          expect(r.estado).to.equal("PENDENTE");
+          expect(r.localizador).to.match(/^[A-Z0-9]{6}$/);
+        });
+
+settings:
+  encodeUrl: true
+  timeout: 0
+  followRedirects: true
+  maxRedirects: 5
+  forwardAuthorizationHeader: true
+
+docs: |-
+  **RF08** - Cria a reserva PENDENTE. Guarda `localizador`, `prazoPagamento`, `saldoDevido`, `moeda` e `vooId`.
+
+  Exemplo com 2 ADT, 1 CHD e 1 INF (P4, associado a P1). A rota GRU-LIS é internacional,
+  então todos têm documento de viagem (RN07). Como Portugal não aceita a identidade brasileira,
+  o documento é `PASSAPORTE`; `IDENTIDADE` só vale se todos os países da viagem, fora o emissor,
+  a aceitam (ex.: Mercosul). O documento deve valer até o último voo somado à validade mínima do
+  país de destino (RN08). `genero` (M, F ou X) é obrigatório quando algum país da viagem o exige,
+  como os EUA (RN29); aqui é opcional.
+
+  A resposta traz `passageiros[].avisos`, como `AUTORIZACAO_MENOR_NECESSARIA` (RN28).
+
+  Erros: `OFERTA_EXPIRADA`, `OFERTA_PRECO_ALTERADO`, `OFERTA_FORA_DO_PRAZO`, `PASSAGEIROS_EXCEDIDOS`,
+  `BEBE_SEM_ADULTO`, `CRIANCA_DESACOMPANHADA`, `DOCUMENTO_OBRIGATORIO`, `DOCUMENTO_NAO_ACEITO`,
+  `DOCUMENTO_VENCIDO`, `GENERO_OBRIGATORIO`.

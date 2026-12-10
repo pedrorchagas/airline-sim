@@ -1,0 +1,30 @@
+info:
+  name: Aceitar alteração da companhia
+  type: http
+  seq: 3
+
+http:
+  method: POST
+  url: "{{baseUrl}}/reservas/{{localizador}}/trechos/1/aceite"
+  auth: inherit
+
+runtime:
+  scripts:
+    - type: tests
+      code: |-
+        test("status 200", function () {
+          expect(res.getStatus()).to.equal(200);
+        });
+
+        test("tem identificador de correlação (RNF16)", function () {
+          expect(res.getHeader("x-correlacao-id")).to.be.a("string");
+        });
+
+settings:
+  encodeUrl: true
+  timeout: 0
+  followRedirects: true
+  maxRedirects: 5
+  forwardAuthorizationHeader: true
+
+docs: Aceita o novo horário de um trecho ALTERADO pela companhia, que volta a CONFIRMADO.

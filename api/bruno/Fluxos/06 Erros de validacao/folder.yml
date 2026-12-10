@@ -1,0 +1,11 @@
+info:
+  name: 06 Erros de validação
+  type: folder
+  seq: 6
+
+request:
+  auth: inherit
+
+docs:
+  content: Cada regra violada devolve um código estável e uma ação de recuperação (RNF11, RNF12).
+  type: text/markdown

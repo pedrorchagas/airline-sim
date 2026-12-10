@@ -1,0 +1,8 @@
+info:
+  name: Sistema
+  type: folder
+  seq: 1
+
+docs:
+  content: Endpoints públicos, sem autenticação.
+  type: text/markdown

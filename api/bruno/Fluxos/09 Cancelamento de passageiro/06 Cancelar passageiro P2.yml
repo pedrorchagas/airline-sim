@@ -1,0 +1,48 @@
+info:
+  name: Cancelar passageiro P2
+  type: http
+  seq: 7
+
+http:
+  method: POST
+  url: "{{baseUrl}}/reservas/{{localizador}}/passageiros/P2/cancelamento"
+  auth: inherit
+
+runtime:
+  scripts:
+    - type: after-response
+      code: |-
+        const c = res.getBody();
+        if (c && c.reembolso) bru.setVar("reembolsoId", c.reembolso.id);
+    - type: tests
+      code: |-
+        test("status 200", function () {
+          expect(res.getStatus()).to.equal(200);
+        });
+
+        test("tem identificador de correlação (RNF16)", function () {
+          expect(res.getHeader("x-correlacao-id")).to.be.a("string");
+        });
+
+        test("P2 CANCELADO e reserva mantém o estado (RN30)", function () {
+          const r = res.getBody().reserva;
+          expect(r.estado).to.equal("PAGA");
+          expect(r.passageiros.find(p => p.id === "P2").situacao).to.equal("CANCELADO");
+          expect(r.passageiros.find(p => p.id === "P1").situacao).to.equal("ATIVO");
+        });
+
+        test("reembolso da parte do passageiro (RN22, RN25)", function () {
+          const r = res.getBody().reembolso;
+          expect(r.motivo).to.equal("CANCELAMENTO_PASSAGEIRO");
+          expect(r.passageiroId).to.equal("P2");
+          expect(r.regra).to.equal("DESISTENCIA_24H");
+          expect(r.multa).to.equal(0);
+          expect(r.total).to.equal(r.tarifa + r.taxas + r.servicos);
+        });
+
+settings:
+  encodeUrl: true
+  timeout: 0
+  followRedirects: true
+  maxRedirects: 5
+  forwardAuthorizationHeader: true
